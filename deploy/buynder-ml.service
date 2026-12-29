@@ -1,0 +1,32 @@
+# buynder-ml.service: the local image-matching service the scanner calls (127.0.0.1 only, never public).
+# It runs from its OWN folder and venv (~/buynder-ml), not the site's venv. If it is stopped, the scanner
+# quietly falls back to reading the card's text, so the site never depends on it.
+# Install:  sudo cp ~/pokemarket/deploy/buynder-ml.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now buynder-ml
+# Check:    systemctl status buynder-ml      journalctl -u buynder-ml -n 50      curl -s http://127.0.0.1:5055/health
+# Remove:   sudo systemctl disable --now buynder-ml && sudo rm /etc/systemd/system/buynder-ml.service
+# After the nightly reference refresh (ml/build_index.py) restart it so it reads the new index: sudo systemctl restart buynder-ml
+
+[Unit]
+Description=Buynder scanner image-matching service (DINOv2 on CPU, localhost only)
+After=network.target
+
+[Service]
+Type=simple
+User=youruser
+WorkingDirectory=/path/to/buynder
+Environment=ML_THREADS=2
+Environment=BUYNDER_ML_DIR=/home/youruser/buynder-ml
+ExecStart=/home/youruser/buynder-ml/venv/bin/python /path/to/buynder/ml/service.py
+Restart=on-failure
+RestartSec=5
+# It only reads ~/buynder-ml and receives photos on 127.0.0.1; it needs no secrets and no database
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=
+ProtectHome=read-only
+MemoryMax=2G
+
+[Install]
+WantedBy=multi-user.target

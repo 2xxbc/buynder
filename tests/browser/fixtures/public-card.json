@@ -1,0 +1,130 @@
+{
+  "current_price": 151.81,
+  "history": [
+    {
+      "price": 141.62,
+      "recorded_at": "2026-11-04T00:00:00"
+    },
+    {
+      "price": 136.55,
+      "recorded_at": "2026-11-05T00:00:00"
+    },
+    {
+      "price": 136.35,
+      "recorded_at": "2026-11-06T00:00:00"
+    },
+    {
+      "price": 130.22,
+      "recorded_at": "2026-11-07T00:00:00"
+    },
+    {
+      "price": 131.67,
+      "recorded_at": "2026-11-08T00:00:00"
+    },
+    {
+      "price": 129.62,
+      "recorded_at": "2026-11-09T00:00:00"
+    },
+    {
+      "price": 128.5,
+      "recorded_at": "2026-11-10T00:00:00"
+    },
+    {
+      "price": 125.25,
+      "recorded_at": "2026-11-11T00:00:00"
+    },
+    {
+      "price": 116.63,
+      "recorded_at": "2026-11-12T00:00:00"
+    },
+    {
+      "price": 116.8,
+      "recorded_at": "2026-11-13T00:00:00"
+    },
+    {
+      "price": 118.36,
+      "recorded_at": "2026-11-14T00:00:00"
+    },
+    {
+      "price": 111.89,
+      "recorded_at": "2026-11-15T00:00:00"
+    },
+    {
+      "price": 114.54,
+      "recorded_at": "2026-11-16T00:00:00"
+    },
+    {
+      "price": 113.89,
+      "recorded_at": "2026-11-17T00:00:00"
+    },
+    {
+      "price": 113.98,
+      "recorded_at": "2026-11-18T00:00:00"
+    },
+    {
+      "price": 114.76,
+      "recorded_at": "2026-11-19T00:00:00"
+    },
+    {
+      "price": 115.29,
+      "recorded_at": "2026-11-20T00:00:00"
+    },
+    {
+      "price": 112.07,
+      "recorded_at": "2026-11-21T00:00:00"
+    },
+    {
+      "price": 113.13,
+      "recorded_at": "2026-11-22T00:00:00"
+    },
+    {
+      "price": 115.51,
+      "recorded_at": "2026-11-23T00:00:00"
+    },
+    {
+      "price": 115.93,
+      "recorded_at": "2026-11-24T00:00:00"
+    },
+    {
+      "price": 119.71,
+      "recorded_at": "2026-11-25T00:00:00"
+    },
+    {
+      "price": 121.0,
+      "recorded_at": "2026-11-26T00:00:00"
+    },
+    {
+      "price": 131.86,
+      "recorded_at": "2026-11-27T00:00:00"
+    },
+    {
+      "price": 140.03,
+      "recorded_at": "2026-11-28T00:00:00"
+    },
+    {
+      "price": 149.62,
+      "recorded_at": "2026-11-29T00:00:00"
+    },
+    {
+      "price": 153.63,
+      "recorded_at": "2026-11-30T00:00:00"
+    },
+    {
+      "price": 150.57,
+      "recorded_at": "2026-12-01T00:00:00"
+    },
+    {
+      "price": 151.81,
+      "recorded_at": "2026-12-02T00:00:00"
+    },
+    {
+      "price": 151.81,
+      "recorded_at": "2026-12-03T00:00:00"
+    }
+  ],
+  "image_url": "https://cdn.poketrace.com/cards/4ec30c79b10f5cea.webp",
+  "is_limited": true,
+  "name": "Lugia",
+  "poketrace_id": "01a0ab54-47f4-7154-bf18-98f2521a19f5",
+  "set_name": "ME: 30th Celebration Classic Collection"
+}

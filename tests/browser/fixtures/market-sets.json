@@ -1,0 +1,884 @@
+{
+  "sets": [
+    {
+      "card_count": 31,
+      "set_name": "Alternate Art Promos",
+      "set_slug": "alternate-art-promos"
+    },
+    {
+      "card_count": 47,
+      "set_name": "Aquapolis",
+      "set_slug": "aquapolis"
+    },
+    {
+      "card_count": 43,
+      "set_name": "Arceus",
+      "set_slug": "arceus"
+    },
+    {
+      "card_count": 18,
+      "set_name": "Base Set",
+      "set_slug": "base-set"
+    },
+    {
+      "card_count": 56,
+      "set_name": "Base Set (Shadowless)",
+      "set_slug": "base-set-shadowless"
+    },
+    {
+      "card_count": 21,
+      "set_name": "Base Set 2",
+      "set_slug": "base-set-2"
+    },
+    {
+      "card_count": 9,
+      "set_name": "Best of Promos",
+      "set_slug": "best-of-promos"
+    },
+    {
+      "card_count": 7,
+      "set_name": "Black and White",
+      "set_slug": "black-and-white"
+    },
+    {
+      "card_count": 36,
+      "set_name": "Black and White Promos",
+      "set_slug": "black-and-white-promos"
+    },
+    {
+      "card_count": 30,
+      "set_name": "Blister Exclusives",
+      "set_slug": "blister-exclusives"
+    },
+    {
+      "card_count": 16,
+      "set_name": "Boundaries Crossed",
+      "set_slug": "boundaries-crossed"
+    },
+    {
+      "card_count": 7,
+      "set_name": "Burger King Promos",
+      "set_slug": "burger-king-promos"
+    },
+    {
+      "card_count": 22,
+      "set_name": "Call of Legends",
+      "set_slug": "call-of-legends"
+    },
+    {
+      "card_count": 11,
+      "set_name": "Celebrations: Classic Collection",
+      "set_slug": "celebrations-classic-collection"
+    },
+    {
+      "card_count": 3,
+      "set_name": "Champion's Path",
+      "set_slug": "champions-path"
+    },
+    {
+      "card_count": 31,
+      "set_name": "Dark Explorers",
+      "set_slug": "dark-explorers"
+    },
+    {
+      "card_count": 53,
+      "set_name": "Deck Exclusives",
+      "set_slug": "deck-exclusives"
+    },
+    {
+      "card_count": 4,
+      "set_name": "Detective Pikachu",
+      "set_slug": "detective-pikachu"
+    },
+    {
+      "card_count": 10,
+      "set_name": "Diamond and Pearl",
+      "set_slug": "diamond-and-pearl"
+    },
+    {
+      "card_count": 18,
+      "set_name": "Diamond and Pearl Promos",
+      "set_slug": "diamond-and-pearl-promos"
+    },
+    {
+      "card_count": 16,
+      "set_name": "Double Crisis",
+      "set_slug": "double-crisis"
+    },
+    {
+      "card_count": 22,
+      "set_name": "Dragon Majesty",
+      "set_slug": "dragon-majesty"
+    },
+    {
+      "card_count": 6,
+      "set_name": "Dragon Vault",
+      "set_slug": "dragon-vault"
+    },
+    {
+      "card_count": 18,
+      "set_name": "Dragons Exalted",
+      "set_slug": "dragons-exalted"
+    },
+    {
+      "card_count": 3,
+      "set_name": "Emerging Powers",
+      "set_slug": "emerging-powers"
+    },
+    {
+      "card_count": 67,
+      "set_name": "EX Crystal Guardians",
+      "set_slug": "ex-crystal-guardians"
+    },
+    {
+      "card_count": 51,
+      "set_name": "EX Delta Species",
+      "set_slug": "ex-delta-species"
+    },
+    {
+      "card_count": 22,
+      "set_name": "EX Deoxys",
+      "set_slug": "ex-deoxys"
+    },
+    {
+      "card_count": 49,
+      "set_name": "EX Dragon",
+      "set_slug": "ex-dragon"
+    },
+    {
+      "card_count": 52,
+      "set_name": "EX Dragon Frontiers",
+      "set_slug": "ex-dragon-frontiers"
+    },
+    {
+      "card_count": 51,
+      "set_name": "EX Emerald",
+      "set_slug": "ex-emerald"
+    },
+    {
+      "card_count": 65,
+      "set_name": "EX FireRed & LeafGreen",
+      "set_slug": "ex-firered-and-leafgreen"
+    },
+    {
+      "card_count": 44,
+      "set_name": "EX Hidden Legends",
+      "set_slug": "ex-hidden-legends"
+    },
+    {
+      "card_count": 42,
+      "set_name": "EX Holon Phantoms",
+      "set_slug": "ex-holon-phantoms"
+    },
+    {
+      "card_count": 37,
+      "set_name": "EX Legend Maker",
+      "set_slug": "ex-legend-maker"
+    },
+    {
+      "card_count": 25,
+      "set_name": "EX Power Keepers",
+      "set_slug": "ex-power-keepers"
+    },
+    {
+      "card_count": 25,
+      "set_name": "EX Ruby and Sapphire",
+      "set_slug": "ex-ruby-and-sapphire"
+    },
+    {
+      "card_count": 26,
+      "set_name": "EX Sandstorm",
+      "set_slug": "ex-sandstorm"
+    },
+    {
+      "card_count": 60,
+      "set_name": "EX Team Magma vs Team Aqua",
+      "set_slug": "ex-team-magma-vs-team-aqua"
+    },
+    {
+      "card_count": 60,
+      "set_name": "EX Team Rocket Returns",
+      "set_slug": "ex-team-rocket-returns"
+    },
+    {
+      "card_count": 28,
+      "set_name": "EX Unseen Forces",
+      "set_slug": "ex-unseen-forces"
+    },
+    {
+      "card_count": 121,
+      "set_name": "Expedition",
+      "set_slug": "expedition"
+    },
+    {
+      "card_count": 39,
+      "set_name": "Fossil",
+      "set_slug": "fossil"
+    },
+    {
+      "card_count": 20,
+      "set_name": "Generations",
+      "set_slug": "generations"
+    },
+    {
+      "card_count": 19,
+      "set_name": "Generations: Radiant Collection",
+      "set_slug": "generations-radiant-collection"
+    },
+    {
+      "card_count": 9,
+      "set_name": "Great Encounters",
+      "set_slug": "great-encounters"
+    },
+    {
+      "card_count": 67,
+      "set_name": "Gym Challenge",
+      "set_slug": "gym-challenge"
+    },
+    {
+      "card_count": 69,
+      "set_name": "Gym Heroes",
+      "set_slug": "gym-heroes"
+    },
+    {
+      "card_count": 40,
+      "set_name": "HeartGold SoulSilver",
+      "set_slug": "heartgold-soulsilver"
+    },
+    {
+      "card_count": 10,
+      "set_name": "HGSS Promos",
+      "set_slug": "hgss-promos"
+    },
+    {
+      "card_count": 5,
+      "set_name": "Hidden Fates",
+      "set_slug": "hidden-fates"
+    },
+    {
+      "card_count": 53,
+      "set_name": "Hidden Fates: Shiny Vault",
+      "set_slug": "hidden-fates-shiny-vault"
+    },
+    {
+      "card_count": 37,
+      "set_name": "Jumbo Cards",
+      "set_slug": "jumbo-cards"
+    },
+    {
+      "card_count": 38,
+      "set_name": "Jungle",
+      "set_slug": "jungle"
+    },
+    {
+      "card_count": 3,
+      "set_name": "Kalos Starter Set",
+      "set_slug": "kalos-starter-set"
+    },
+    {
+      "card_count": 87,
+      "set_name": "League & Championship Cards",
+      "set_slug": "league-and-championship-cards"
+    },
+    {
+      "card_count": 23,
+      "set_name": "Legendary Collection",
+      "set_slug": "legendary-collection"
+    },
+    {
+      "card_count": 36,
+      "set_name": "Legendary Treasures",
+      "set_slug": "legendary-treasures"
+    },
+    {
+      "card_count": 13,
+      "set_name": "Legendary Treasures: Radiant Collection",
+      "set_slug": "legendary-treasures-radiant-collection"
+    },
+    {
+      "card_count": 14,
+      "set_name": "Legends Awakened",
+      "set_slug": "legends-awakened"
+    },
+    {
+      "card_count": 12,
+      "set_name": "Majestic Dawn",
+      "set_slug": "majestic-dawn"
+    },
+    {
+      "card_count": 4,
+      "set_name": "McDonald's Promos 2011",
+      "set_slug": "mcdonalds-promos-2011"
+    },
+    {
+      "card_count": 5,
+      "set_name": "McDonald's Promos 2012",
+      "set_slug": "mcdonalds-promos-2012"
+    },
+    {
+      "card_count": 9,
+      "set_name": "McDonald's Promos 2018",
+      "set_slug": "mcdonalds-promos-2018"
+    },
+    {
+      "card_count": 9,
+      "set_name": "McDonald's Promos 2019",
+      "set_slug": "mcdonalds-promos-2019"
+    },
+    {
+      "card_count": 11,
+      "set_name": "ME: 30th Celebration",
+      "set_slug": "me-30th-celebration"
+    },
+    {
+      "card_count": 12,
+      "set_name": "ME: 30th Celebration Classic Collection",
+      "set_slug": "me-30th-celebration-classic-collection"
+    },
+    {
+      "card_count": 30,
+      "set_name": "ME: Ascended Heroes",
+      "set_slug": "me-ascended-heroes"
+    },
+    {
+      "card_count": 65,
+      "set_name": "ME: Mega Evolution Promo",
+      "set_slug": "me-mega-evolution-promo"
+    },
+    {
+      "card_count": 17,
+      "set_name": "ME01: Mega Evolution",
+      "set_slug": "me01-mega-evolution"
+    },
+    {
+      "card_count": 9,
+      "set_name": "ME02: Phantasmal Flames",
+      "set_slug": "me02-phantasmal-flames"
+    },
+    {
+      "card_count": 9,
+      "set_name": "ME03: Perfect Order",
+      "set_slug": "me03-perfect-order"
+    },
+    {
+      "card_count": 7,
+      "set_name": "ME04: Chaos Rising",
+      "set_slug": "me04-chaos-rising"
+    },
+    {
+      "card_count": 7,
+      "set_name": "ME05: Pitch Black",
+      "set_slug": "me05-pitch-black"
+    },
+    {
+      "card_count": 141,
+      "set_name": "Miscellaneous Cards & Products",
+      "set_slug": "miscellaneous-cards-and-products"
+    },
+    {
+      "card_count": 9,
+      "set_name": "My First Battle",
+      "set_slug": "my-first-battle"
+    },
+    {
+      "card_count": 20,
+      "set_name": "Mysterious Treasures",
+      "set_slug": "mysterious-treasures"
+    },
+    {
+      "card_count": 58,
+      "set_name": "Neo Destiny",
+      "set_slug": "neo-destiny"
+    },
+    {
+      "card_count": 34,
+      "set_name": "Neo Discovery",
+      "set_slug": "neo-discovery"
+    },
+    {
+      "card_count": 41,
+      "set_name": "Neo Genesis",
+      "set_slug": "neo-genesis"
+    },
+    {
+      "card_count": 25,
+      "set_name": "Neo Revelation",
+      "set_slug": "neo-revelation"
+    },
+    {
+      "card_count": 20,
+      "set_name": "Next Destinies",
+      "set_slug": "next-destinies"
+    },
+    {
+      "card_count": 20,
+      "set_name": "Nintendo Promos",
+      "set_slug": "nintendo-promos"
+    },
+    {
+      "card_count": 16,
+      "set_name": "Noble Victories",
+      "set_slug": "noble-victories"
+    },
+    {
+      "card_count": 15,
+      "set_name": "Plasma Blast",
+      "set_slug": "plasma-blast"
+    },
+    {
+      "card_count": 42,
+      "set_name": "Plasma Freeze",
+      "set_slug": "plasma-freeze"
+    },
+    {
+      "card_count": 19,
+      "set_name": "Plasma Storm",
+      "set_slug": "plasma-storm"
+    },
+    {
+      "card_count": 24,
+      "set_name": "Platinum",
+      "set_slug": "platinum"
+    },
+    {
+      "card_count": 11,
+      "set_name": "Pokemon GO",
+      "set_slug": "pokemon-go"
+    },
+    {
+      "card_count": 10,
+      "set_name": "POP Series 1",
+      "set_slug": "pop-series-1"
+    },
+    {
+      "card_count": 7,
+      "set_name": "POP Series 2",
+      "set_slug": "pop-series-2"
+    },
+    {
+      "card_count": 8,
+      "set_name": "POP Series 3",
+      "set_slug": "pop-series-3"
+    },
+    {
+      "card_count": 5,
+      "set_name": "POP Series 4",
+      "set_slug": "pop-series-4"
+    },
+    {
+      "card_count": 3,
+      "set_name": "POP Series 5",
+      "set_slug": "pop-series-5"
+    },
+    {
+      "card_count": 3,
+      "set_name": "POP Series 6",
+      "set_slug": "pop-series-6"
+    },
+    {
+      "card_count": 4,
+      "set_name": "POP Series 8",
+      "set_slug": "pop-series-8"
+    },
+    {
+      "card_count": 3,
+      "set_name": "POP Series 9",
+      "set_slug": "pop-series-9"
+    },
+    {
+      "card_count": 106,
+      "set_name": "Prize Pack Series Cards",
+      "set_slug": "prize-pack-series-cards"
+    },
+    {
+      "card_count": 11,
+      "set_name": "Professor Program Promos",
+      "set_slug": "professor-program-promos"
+    },
+    {
+      "card_count": 20,
+      "set_name": "Rising Rivals",
+      "set_slug": "rising-rivals"
+    },
+    {
+      "card_count": 11,
+      "set_name": "Secret Wonders",
+      "set_slug": "secret-wonders"
+    },
+    {
+      "card_count": 10,
+      "set_name": "Shining Fates: Shiny Vault",
+      "set_slug": "shining-fates-shiny-vault"
+    },
+    {
+      "card_count": 16,
+      "set_name": "Shining Legends",
+      "set_slug": "shining-legends"
+    },
+    {
+      "card_count": 46,
+      "set_name": "Skyridge",
+      "set_slug": "skyridge"
+    },
+    {
+      "card_count": 29,
+      "set_name": "SM - Burning Shadows",
+      "set_slug": "sm-burning-shadows"
+    },
+    {
+      "card_count": 43,
+      "set_name": "SM - Celestial Storm",
+      "set_slug": "sm-celestial-storm"
+    },
+    {
+      "card_count": 75,
+      "set_name": "SM - Cosmic Eclipse",
+      "set_slug": "sm-cosmic-eclipse"
+    },
+    {
+      "card_count": 18,
+      "set_name": "SM - Crimson Invasion",
+      "set_slug": "sm-crimson-invasion"
+    },
+    {
+      "card_count": 40,
+      "set_name": "SM - Forbidden Light",
+      "set_slug": "sm-forbidden-light"
+    },
+    {
+      "card_count": 30,
+      "set_name": "SM - Guardians Rising",
+      "set_slug": "sm-guardians-rising"
+    },
+    {
+      "card_count": 57,
+      "set_name": "SM - Lost Thunder",
+      "set_slug": "sm-lost-thunder"
+    },
+    {
+      "card_count": 58,
+      "set_name": "SM - Team Up",
+      "set_slug": "sm-team-up"
+    },
+    {
+      "card_count": 44,
+      "set_name": "SM - Ultra Prism",
+      "set_slug": "sm-ultra-prism"
+    },
+    {
+      "card_count": 56,
+      "set_name": "SM - Unbroken Bonds",
+      "set_slug": "sm-unbroken-bonds"
+    },
+    {
+      "card_count": 61,
+      "set_name": "SM - Unified Minds",
+      "set_slug": "sm-unified-minds"
+    },
+    {
+      "card_count": 16,
+      "set_name": "SM Base Set",
+      "set_slug": "sm-base-set"
+    },
+    {
+      "card_count": 134,
+      "set_name": "SM Promos",
+      "set_slug": "sm-promos"
+    },
+    {
+      "card_count": 17,
+      "set_name": "Southern Islands",
+      "set_slug": "southern-islands"
+    },
+    {
+      "card_count": 10,
+      "set_name": "Stormfront",
+      "set_slug": "stormfront"
+    },
+    {
+      "card_count": 27,
+      "set_name": "Supreme Victors",
+      "set_slug": "supreme-victors"
+    },
+    {
+      "card_count": 95,
+      "set_name": "SV: Black Bolt",
+      "set_slug": "sv-black-bolt"
+    },
+    {
+      "card_count": 39,
+      "set_name": "SV: Paldean Fates",
+      "set_slug": "sv-paldean-fates"
+    },
+    {
+      "card_count": 47,
+      "set_name": "SV: Prismatic Evolutions",
+      "set_slug": "sv-prismatic-evolutions"
+    },
+    {
+      "card_count": 30,
+      "set_name": "SV: Scarlet & Violet 151",
+      "set_slug": "sv-scarlet-and-violet-151"
+    },
+    {
+      "card_count": 83,
+      "set_name": "SV: Scarlet & Violet Promo Cards",
+      "set_slug": "sv-scarlet-and-violet-promo-cards"
+    },
+    {
+      "card_count": 26,
+      "set_name": "SV: Shrouded Fable",
+      "set_slug": "sv-shrouded-fable"
+    },
+    {
+      "card_count": 93,
+      "set_name": "SV: White Flare",
+      "set_slug": "sv-white-flare"
+    },
+    {
+      "card_count": 19,
+      "set_name": "SV01: Scarlet & Violet Base Set",
+      "set_slug": "sv01-scarlet-and-violet-base-set"
+    },
+    {
+      "card_count": 46,
+      "set_name": "SV02: Paldea Evolved",
+      "set_slug": "sv02-paldea-evolved"
+    },
+    {
+      "card_count": 10,
+      "set_name": "SV03: Obsidian Flames",
+      "set_slug": "sv03-obsidian-flames"
+    },
+    {
+      "card_count": 31,
+      "set_name": "SV04: Paradox Rift",
+      "set_slug": "sv04-paradox-rift"
+    },
+    {
+      "card_count": 34,
+      "set_name": "SV05: Temporal Forces",
+      "set_slug": "sv05-temporal-forces"
+    },
+    {
+      "card_count": 23,
+      "set_name": "SV06: Twilight Masquerade",
+      "set_slug": "sv06-twilight-masquerade"
+    },
+    {
+      "card_count": 11,
+      "set_name": "SV07: Stellar Crown",
+      "set_slug": "sv07-stellar-crown"
+    },
+    {
+      "card_count": 18,
+      "set_name": "SV08: Surging Sparks",
+      "set_slug": "sv08-surging-sparks"
+    },
+    {
+      "card_count": 9,
+      "set_name": "SV09: Journey Together",
+      "set_slug": "sv09-journey-together"
+    },
+    {
+      "card_count": 20,
+      "set_name": "SV10: Destined Rivals",
+      "set_slug": "sv10-destined-rivals"
+    },
+    {
+      "card_count": 7,
+      "set_name": "SWSH: Crown Zenith",
+      "set_slug": "swsh-crown-zenith"
+    },
+    {
+      "card_count": 39,
+      "set_name": "SWSH: Crown Zenith: Galarian Gallery",
+      "set_slug": "swsh-crown-zenith-galarian-gallery"
+    },
+    {
+      "card_count": 73,
+      "set_name": "SWSH: Sword & Shield Promo Cards",
+      "set_slug": "swsh-sword-and-shield-promo-cards"
+    },
+    {
+      "card_count": 15,
+      "set_name": "SWSH01: Sword & Shield Base Set",
+      "set_slug": "swsh01-sword-and-shield-base-set"
+    },
+    {
+      "card_count": 16,
+      "set_name": "SWSH02: Rebel Clash",
+      "set_slug": "swsh02-rebel-clash"
+    },
+    {
+      "card_count": 4,
+      "set_name": "SWSH03: Darkness Ablaze",
+      "set_slug": "swsh03-darkness-ablaze"
+    },
+    {
+      "card_count": 8,
+      "set_name": "SWSH04: Vivid Voltage",
+      "set_slug": "swsh04-vivid-voltage"
+    },
+    {
+      "card_count": 15,
+      "set_name": "SWSH05: Battle Styles",
+      "set_slug": "swsh05-battle-styles"
+    },
+    {
+      "card_count": 34,
+      "set_name": "SWSH06: Chilling Reign",
+      "set_slug": "swsh06-chilling-reign"
+    },
+    {
+      "card_count": 45,
+      "set_name": "SWSH07: Evolving Skies",
+      "set_slug": "swsh07-evolving-skies"
+    },
+    {
+      "card_count": 14,
+      "set_name": "SWSH08: Fusion Strike",
+      "set_slug": "swsh08-fusion-strike"
+    },
+    {
+      "card_count": 17,
+      "set_name": "SWSH09: Brilliant Stars",
+      "set_slug": "swsh09-brilliant-stars"
+    },
+    {
+      "card_count": 13,
+      "set_name": "SWSH09: Brilliant Stars Trainer Gallery",
+      "set_slug": "swsh09-brilliant-stars-trainer-gallery"
+    },
+    {
+      "card_count": 16,
+      "set_name": "SWSH10: Astral Radiance",
+      "set_slug": "swsh10-astral-radiance"
+    },
+    {
+      "card_count": 9,
+      "set_name": "SWSH10: Astral Radiance Trainer Gallery",
+      "set_slug": "swsh10-astral-radiance-trainer-gallery"
+    },
+    {
+      "card_count": 8,
+      "set_name": "SWSH11: Lost Origin",
+      "set_slug": "swsh11-lost-origin"
+    },
+    {
+      "card_count": 13,
+      "set_name": "SWSH11: Lost Origin Trainer Gallery",
+      "set_slug": "swsh11-lost-origin-trainer-gallery"
+    },
+    {
+      "card_count": 12,
+      "set_name": "SWSH12: Silver Tempest",
+      "set_slug": "swsh12-silver-tempest"
+    },
+    {
+      "card_count": 10,
+      "set_name": "SWSH12: Silver Tempest Trainer Gallery",
+      "set_slug": "swsh12-silver-tempest-trainer-gallery"
+    },
+    {
+      "card_count": 60,
+      "set_name": "Team Rocket",
+      "set_slug": "team-rocket"
+    },
+    {
+      "card_count": 19,
+      "set_name": "Trading Card Game Classic",
+      "set_slug": "trading-card-game-classic"
+    },
+    {
+      "card_count": 33,
+      "set_name": "Triumphant",
+      "set_slug": "triumphant"
+    },
+    {
+      "card_count": 27,
+      "set_name": "Undaunted",
+      "set_slug": "undaunted"
+    },
+    {
+      "card_count": 10,
+      "set_name": "Unleashed",
+      "set_slug": "unleashed"
+    },
+    {
+      "card_count": 23,
+      "set_name": "World Championship Decks",
+      "set_slug": "world-championship-decks"
+    },
+    {
+      "card_count": 57,
+      "set_name": "WoTC Promo",
+      "set_slug": "wotc-promo"
+    },
+    {
+      "card_count": 27,
+      "set_name": "XY - Ancient Origins",
+      "set_slug": "xy-ancient-origins"
+    },
+    {
+      "card_count": 22,
+      "set_name": "XY - BREAKpoint",
+      "set_slug": "xy-breakpoint"
+    },
+    {
+      "card_count": 26,
+      "set_name": "XY - BREAKthrough",
+      "set_slug": "xy-breakthrough"
+    },
+    {
+      "card_count": 21,
+      "set_name": "XY - Evolutions",
+      "set_slug": "xy-evolutions"
+    },
+    {
+      "card_count": 20,
+      "set_name": "XY - Fates Collide",
+      "set_slug": "xy-fates-collide"
+    },
+    {
+      "card_count": 14,
+      "set_name": "XY - Flashfire",
+      "set_slug": "xy-flashfire"
+    },
+    {
+      "card_count": 20,
+      "set_name": "XY - Furious Fists",
+      "set_slug": "xy-furious-fists"
+    },
+    {
+      "card_count": 11,
+      "set_name": "XY - Phantom Forces",
+      "set_slug": "xy-phantom-forces"
+    },
+    {
+      "card_count": 37,
+      "set_name": "XY - Primal Clash",
+      "set_slug": "xy-primal-clash"
+    },
+    {
+      "card_count": 29,
+      "set_name": "XY - Roaring Skies",
+      "set_slug": "xy-roaring-skies"
+    },
+    {
+      "card_count": 9,
+      "set_name": "XY - Steam Siege",
+      "set_slug": "xy-steam-siege"
+    },
+    {
+      "card_count": 18,
+      "set_name": "XY Base Set",
+      "set_slug": "xy-base-set"
+    },
+    {
+      "card_count": 142,
+      "set_name": "XY Promos",
+      "set_slug": "xy-promos"
+    }
+  ]
+}

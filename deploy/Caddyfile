@@ -16,6 +16,21 @@
 	# Compress responses: zstd for browsers that support it, gzip for the rest.
 	encode zstd gzip
 
+	# Public visitors who came by plain http are sent to https. Cloudflare says how they came in Cf-Visitor
+	# (X-Forwarded-Proto is only used if that header is missing, so the two can never argue into a loop).
+	# Only the public names: the home network, Tailscale and localhost stay on http.
+	@http_visitor {
+		host buyndermarket.com www.buyndermarket.com
+		header Cf-Visitor `*"scheme":"http"*`
+	}
+	redir @http_visitor https://{host}{uri} 308
+	@http_forwarded {
+		host buyndermarket.com www.buyndermarket.com
+		header X-Forwarded-Proto http
+		not header Cf-Visitor *
+	}
+	redir @http_forwarded https://{host}{uri} 308
+
 	# The API, on the SAME address as the site: buyndermarket.com/api/me -> the Flask API's /me.
 	# Same address means the login cookie belongs to buyndermarket.com itself, so Safari's cross-site
 	# tracking rules can't drop it, and no CORS is needed. handle_path removes "/api" before passing it on.
@@ -24,6 +39,16 @@
 	# (api.buyndermarket.com keeps working too, for pages loaded before this change.)
 	handle_path /api/* {
 		reverse_proxy 127.0.0.1:5050
+	}
+
+	# Hidden files (.env, .git/...) and source, map, database and backup files don't exist here: say so with a
+	# 404 instead of answering with the home page. /.well-known stays reachable.
+	@hidden {
+		path_regexp (?i)(/\.|\.(map|py|pyc|sql|sh|env|bak|log|ini|toml|ya?ml|pem|key|db|sqlite|gz|zip)$)
+		not path /.well-known/* /api/*
+	}
+	handle @hidden {
+		respond 404
 	}
 
 	# Everything else is the website.
@@ -57,27 +82,32 @@
 		# The Scanner may use the camera on this site; nothing may use the microphone or location.
 		Permissions-Policy "camera=(self), microphone=(), geolocation=()"
 
-		# Content-Security-Policy: a list of where the page may load things from. Anything else is blocked.
-		# It starts as Report-Only: the browser only prints a console warning for anything outside the list.
-		# After a few days with no warnings, rename the header to Content-Security-Policy to enforce it.
-		#   default-src 'self'                anything not listed below: only from this site
-		#   script-src 'self'                 JavaScript only from our own /assets files (no inline scripts)
-		#   style-src ... 'unsafe-inline'     our CSS + Google Fonts CSS; React's style={...} needs unsafe-inline
-		#   font-src                          the font files themselves come from fonts.gstatic.com
-		#   img-src                           card images (PokeTrace CDN + older TCGPlayer/pokemontcg.io saves),
-		#                                     data:/blob: for the Scanner's photo preview
-		#   connect-src                       where fetch() may go: this site (incl. /api), the old api. address,
-		#                                     localhost, plus {$DEV_CONNECT_SRC}: the LAN/Tailscale API addresses
-		#                                     for when the site is opened on a LAN address. Set it in a systemd
-		#                                     drop-in (sudo systemctl edit buynder-web), not in this file, e.g.
-		#                                     Environment="DEV_CONNECT_SRC=http://192.168.1.20:5050"
-		#                                     Unset, it's empty and only those LAN calls get reported.
-		#   frame-ancestors 'none'            same job as X-Frame-Options, modern version
-		#   base-uri / form-action 'self'     stop injected <base> or <form> tags from pointing elsewhere
-		Content-Security-Policy-Report-Only "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.poketrace.com https://images.pokemontcg.io https://tcgplayer-cdn.tcgplayer.com https://product-images.tcgplayer.com; connect-src 'self' https://api.buyndermarket.com http://localhost:5050 {$DEV_CONNECT_SRC}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-
 		# Don't advertise which web server this is.
 		-Server
 	}
+
+	# Tell browsers to use https for this name for 6 months. Only on public https answers; no subdomains, no preload.
+	@public_https {
+		host buyndermarket.com www.buyndermarket.com
+		header Cf-Visitor `*"scheme":"https"*`
+	}
+	header @public_https Strict-Transport-Security "max-age=15552000"
+
+	# Content-Security-Policy: the list of places a page may load things from. Anything else is BLOCKED.
+	#   default-src 'self'       anything not listed: only from this site
+	#   script-src 'self'        JavaScript only from our own files (no inline scripts, no onclick="...")
+	#   style-src / font-src     our CSS plus Google Fonts; React's style={...} needs 'unsafe-inline'
+	#   img-src                  card pictures, and data:/blob: for photo previews
+	#   connect-src              where fetch() may go. The font addresses are there because the service worker
+	#                            (offline mode) fetches the fonts itself.
+	#   object-src / frame-ancestors / base-uri / form-action
+	#                            no plug-ins, no framing, no injected <base> or <form> pointing elsewhere
+	# Public names get the short list. Other addresses (home network, Tailscale, localhost) also allow the API on
+	# port 5050 of the same address, and {$DEV_CONNECT_SRC} if set in a systemd drop-in.
+	# Adding a new image or API address? Add it to BOTH lines, or the browser will block it.
+	@public host buyndermarket.com www.buyndermarket.com
+	@private not host buyndermarket.com www.buyndermarket.com
+	header @public Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: https://cdn.poketrace.com https://images.pokemontcg.io https://tcgplayer-cdn.tcgplayer.com https://product-images.tcgplayer.com; connect-src 'self' https://api.buyndermarket.com https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+	header @private Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob: http://{http.request.host}:5050 http://localhost:5050 https://cdn.poketrace.com https://images.pokemontcg.io https://tcgplayer-cdn.tcgplayer.com https://product-images.tcgplayer.com; connect-src 'self' http://{http.request.host}:5050 http://localhost:5050 {$DEV_CONNECT_SRC} https://api.buyndermarket.com https://fonts.googleapis.com https://fonts.gstatic.com; object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 
 }

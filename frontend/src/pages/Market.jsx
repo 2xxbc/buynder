@@ -3,11 +3,14 @@ import { TRENDING } from '../names'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../config'
 import { useAuth } from '../AuthContext'
+import EmptyState from '../components/EmptyState'
+import Welcome from '../components/Welcome'
 import CardImage from '../components/CardImage'
 import Change from '../components/Change'
 import { cardPath, money } from '../components/ui'
 import useDismiss from '../components/useDismiss'
 import useCardSearch from '../components/useCardSearch'
+import WeeklyTeaser from '../components/WeeklyTeaser'
 
 // Showroom hero: the week's top gainer on a foil tile, with a paper price ticket
 function FeaturedCard({ card }) {
@@ -65,7 +68,7 @@ function NewSetTile({ card }) {
       className="group block w-full text-left p-3 rounded-[4px] bg-stage-raised border border-stage-line hover:border-chalk/30 transition-colors">
       <CardImage src={card.image_url} alt={card.name} className="w-full transition-transform group-hover:-translate-y-1" />
       <span className="block mt-3 text-sm font-semibold text-chalk truncate">{card.name}</span>
-      <span className="block text-xs text-chalk-soft truncate">{card.card_number}{card.rarity && ` · ${card.rarity}`}</span>
+      <span className="block text-xs text-chalk-soft truncate">{card.card_number}{card.rarity && `, ${card.rarity}`}</span>
       <span className="block mt-2 text-sm tabular-nums text-chalk">{money(card.price)}</span>
     </Link>
   )
@@ -125,7 +128,7 @@ function Market() {
   }
 
   function saveCard(poketraceId) {
-    apiFetch(`/save-card-poketrace/${encodeURIComponent(poketraceId)}`)
+    apiFetch(`/save-card-poketrace/${encodeURIComponent(poketraceId)}`, { method: 'POST' })
       .then(res => res.json())
       .then(() => {
         setQuery('')
@@ -229,6 +232,11 @@ function Market() {
               </div>
             )}
           </div>
+          <p className="mt-3 text-sm">
+            <Link to="/sealed" className="font-semibold text-chalk-soft hover:text-chalk underline underline-offset-4">
+              Looking for a box, bundle or tin? Browse sealed products
+            </Link>
+          </p>
         </div>
 
         {showTile && <FeaturedCard card={featured} />}
@@ -262,8 +270,8 @@ function Market() {
             </h2>
             <p className="text-sm text-chalk-soft mt-1">
               {newSet.set.release_date
-                ? `Released ${new Date(newSet.set.release_date).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })} · highest price first`
-                : 'Highest price first'}
+                ? `Released ${new Date(newSet.set.release_date).toLocaleDateString(undefined, { timeZone: 'UTC', month: 'long', day: 'numeric', year: 'numeric' })}, highest price first, TCGplayer Market`
+                : 'Highest price first, TCGplayer Market'}
             </p>
           </div>
           <ul className="flex gap-3 md:gap-4 overflow-x-auto snap-x snap-mandatory -mx-4 px-4 md:mx-0 md:px-0 pt-1 pb-3">
@@ -276,12 +284,9 @@ function Market() {
         </section>
       )}
 
-      {!user && (
-        <p className="text-chalk-soft text-center max-w-md mx-auto py-10">
-          <Link to="/signup" className="text-chalk font-semibold underline underline-offset-4 decoration-volt hover:decoration-2">Create an account</Link> to
-          save cards, track your collection, and log trades.
-        </p>
-      )}
+      <WeeklyTeaser />
+
+      {!user && <Welcome />}
 
       {/* ── Watchlist ── */}
       {user && (
@@ -293,7 +298,9 @@ function Market() {
         </div>
       )}
       {user && (loading ? (
-        <p className="text-chalk-soft text-center py-8">Loading…</p>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-5" aria-hidden="true">
+          {[0, 1, 2, 3, 4].map(i => <div key={i} className="h-64 rounded-[4px] shimmer" />)}
+        </div>
       ) : (
         <>
           <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-5">
@@ -324,10 +331,9 @@ function Market() {
             ))}
           </ul>
           {cards.length === 0 && (
-            <div className="text-center py-16 border border-dashed border-stage-line rounded-[4px]">
-              <p className="text-chalk font-semibold mb-2">No cards saved yet.</p>
-              <p className="text-chalk-soft text-sm">Search for a card above and hit Add to start your watchlist.</p>
-            </div>
+            <EmptyState title="Start your watchlist" actions={[{ to: '/scanner', label: 'Scan a card' }, { to: '/collection', label: 'Add your collection' }]}>
+              Search for a card above and press Add, and it shows up here with its price. Already own cards? Add them to your collection to see what they are worth.
+            </EmptyState>
           )}
         </>
       ))}

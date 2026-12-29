@@ -13,7 +13,7 @@ User=youruser
 Group=youruser
 WorkingDirectory=/path/to/buynder/ops_dashboard
 # One worker is plenty for a TV and a voice assistant. The app itself refuses anything that isn't
-# the LAN (10.0.0.0/24), Tailscale (100.64.0.0/10) or this machine, and anything that came through Cloudflare.
+# the LAN (the server's own subnet, detected at startup), Tailscale (100.64.0.0/10) or this machine, and anything that came through Cloudflare.
 ExecStart=/path/to/buynder/venv/bin/gunicorn --bind 0.0.0.0:5190 --workers 1 --timeout 30 dashboard:app
 # Browser origins on this machine (localhost:8080) are built into dashboard.py. To allow others, such as a
 # Pi's page on the LAN, add them in a drop-in (sudo systemctl edit buynder-ops) so no IPs live in the repo:

@@ -42,7 +42,7 @@ curl -sI http://localhost:5180/ | head -15                                    # 
 curl -s -o /dev/null -w '%{http_code}\n' http://localhost:5180/card/anything   # 200: React handles the route
 curl -sI http://localhost:5180/assets/ | grep -i cache                         # long cache only on /assets
 ```
-Then open https://buyndermarket.com, click around, and watch the browser console for `Content-Security-Policy` report-only warnings.
+Then open https://buyndermarket.com, click around, and watch the browser console for `Content-Security-Policy` errors (there should be none).
 
 `./scripts/deploy.sh` keeps working unchanged: it rebuilds `dist/` and restarts `buynder-web`.
 
@@ -53,5 +53,12 @@ sudo cp ~/pokemarket/deploy/buynder-web.vite-preview.service /etc/systemd/system
 sudo systemctl daemon-reload && sudo systemctl restart buynder-web
 ```
 
-## Turning the CSP on for real
-The `Content-Security-Policy-Report-Only` header only warns. After a few days with no console warnings, rename it to `Content-Security-Policy` in `Caddyfile`, commit, merge, and restart `buynder-web`. If a card image host is missing, add it to `img-src`.
+## The Content-Security-Policy
+It is enforced: the browser blocks anything not on the list in `Caddyfile`. A new card image host, font or API address has to be added there first. To check a build against it, on a spare port and without touching the live site:
+
+```bash
+npx vite build --outDir /tmp/buynder-check --emptyOutDir        # in frontend/
+python tests/browser/csp_audit.py --built /tmp/buynder-check     # from the repo root; needs playwright
+```
+
+To go back to warnings only, rename the two `Content-Security-Policy` headers to `Content-Security-Policy-Report-Only` and restart `buynder-web`.

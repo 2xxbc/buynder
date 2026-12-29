@@ -1,6 +1,7 @@
 #!/bin/bash
 # Nightly market sweep — refreshes prices for the Movers page
 cd /path/to/buynder || exit 1
+umask 077                      # logs and data made by the sweep are for the owner only
 source venv/bin/activate
 
 echo "=== Sweep started $(date) ==="

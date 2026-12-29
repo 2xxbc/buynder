@@ -1,7 +1,8 @@
 import { useEffect, useId, useRef } from 'react'
 
 // Binder-style pop-up. Closes on Escape or a click outside, puts focus on the
-// first field when it opens, and hands focus back to the button that opened it.
+// first field when it opens, keeps Tab inside it (Tab on the last control goes to the first, Shift+Tab the other way),
+// and hands focus back to the button that opened it.
 export default function Modal({ title, subtitle, onClose, children, wide = false }) {
   const titleId = useId()
   const panelRef = useRef(null)
@@ -12,7 +13,17 @@ export default function Modal({ title, subtitle, onClose, children, wide = false
   useEffect(() => {
     const opener = document.activeElement
     panelRef.current?.querySelector('input, select, textarea, button')?.focus()
-    const onKey = e => { if (e.key === 'Escape') closeRef.current() }
+    const onKey = e => {
+      if (e.key === 'Escape') return closeRef.current()
+      if (e.key !== 'Tab' || !panelRef.current) return
+      const items = [...panelRef.current.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+        .filter(el => !el.disabled && el.tabIndex >= 0 && el.getClientRects().length > 0)
+      if (!items.length) return
+      const first = items[0], last = items[items.length - 1]
+      if (!panelRef.current.contains(document.activeElement)) { e.preventDefault(); first.focus() }
+      else if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus() }
+    }
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('keydown', onKey)

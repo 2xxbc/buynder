@@ -8,7 +8,7 @@ A separate, **read-only** Flask app on **port 5190**. It is not part of `app.py`
 It only reads `data/agent_status/*.json`, `data/agent_runs.jsonl`, `agents.log`, the newest backup's date and size, and disk usage. Health checks are cached for 60 s, so the TV can't hammer the site.
 
 ## Who can open it
-Only `10.0.0.0/24` (your LAN), `100.64.0.0/10` (Tailscale) and the server itself. Everyone else gets **403**, and so does anything that arrives through Cloudflare (requests carrying a `CF-Connecting-IP` header), even though the tunnel connects from `127.0.0.1`.
+Only your LAN (the subnet the server is on, detected when the board starts, e.g. `10.0.0.0/24`), `100.64.0.0/10` (Tailscale) and the server itself. Everyone else gets **403**, and so does anything that arrives through Cloudflare (requests carrying a `CF-Connecting-IP` header), even though the tunnel connects from `127.0.0.1`.
 
 ## Try it
 ```bash
@@ -23,7 +23,7 @@ sudo cp ~/pokemarket/deploy/buynder-ops.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now buynder-ops
 curl -s http://<server-ip>:5190/api/status | head -c 300; echo
 ```
-If `ufw` is on: `sudo ufw allow from 10.0.0.0/24 to any port 5190` (and the same for `100.64.0.0/10` for Tailscale).
+If `ufw` is on: `sudo ufw allow from <your LAN subnet, e.g. 10.0.0.0/24> to any port 5190` (and the same for `100.64.0.0/10` for Tailscale).
 
 ## The voice assistant (LazyAssistant on the Pi)
 Its Flask server can simply call `http://<server-ip>:5190/api/status` and read `spoken_summary` aloud. Server-to-server calls don't need CORS. A browser page on the Pi may also call it directly: `http://localhost:8080` and `http://127.0.0.1:8080` are allowed in `dashboard.py` (`LOCAL_ORIGINS`). For a page on another machine, such as the Pi's, list its origin in `OPS_CORS_ORIGINS` in a systemd drop-in (`sudo systemctl edit buynder-ops`, then `[Service]` and `Environment=OPS_CORS_ORIGINS=http://<pi-ip>:8080`).

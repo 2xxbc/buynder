@@ -1,12 +1,14 @@
 import { useState } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useSearchParams, Link } from 'react-router-dom'
 import { useAuth } from '../AuthContext'
 import AuthShell from '../components/AuthShell'
+import { acceptInvite, cleanToken } from '../friendsApi'
 import { btn, field, label } from '../components/ui'
 
 function Signup() {
   const { signup } = useAuth()
   const navigate = useNavigate()
+  const invite = cleanToken(useSearchParams()[0].get('invite'))   // came here from a friend's invite link
   const [username, setUsername] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -25,6 +27,7 @@ function Signup() {
     const result = await signup(username, email, password, website)
     setBusy(false)
     if (result.success) {
+      if (invite && await acceptInvite(invite)) { navigate('/friends'); return }
       navigate('/')
     } else {
       setError(result.error)
@@ -36,7 +39,7 @@ function Signup() {
       title="Create your account"
       subtitle="Free. Track prices, your collection and trades."
       error={error}
-      footer={<>Already have an account? <Link to="/login" className="font-semibold text-chalk underline underline-offset-4">Log in</Link></>}
+      footer={<>Already have an account? <Link to={invite ? `/login?invite=${invite}` : '/login'} className="inline-block py-2 font-semibold text-chalk underline underline-offset-4">Log in</Link></>}
     >
       <form onSubmit={handleSubmit} className="space-y-4">
         {/* Honeypot for bots: off-screen, skipped by Tab, hidden from screen readers. A person never
@@ -49,7 +52,9 @@ function Signup() {
         <div>
           <label htmlFor="signup-username" className={label}>Username</label>
           <input id="signup-username" className={field} type="text" autoComplete="username"
+            aria-describedby="signup-username-hint"
             maxLength={30} value={username} onChange={e => setUsername(e.target.value)} placeholder="Choose a username" />
+          <p id="signup-username-hint" className="text-xs text-chalk-soft mt-1.5">3 to 30 characters: letters a to z, numbers, dot, dash and underscore. No spaces.</p>
         </div>
         <div>
           <label htmlFor="signup-email" className={label}>Email</label>

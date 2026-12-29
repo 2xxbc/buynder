@@ -47,7 +47,7 @@ export default function QuickAdd({ onClose, onAdded }) {
     setAdding(true)
     setError('')
     try {
-      const saveRes = await apiFetch(`/save-card-poketrace/${encodeURIComponent(picked.poketrace_id)}?watchlist=0`)
+      const saveRes = await apiFetch(`/save-card-poketrace/${encodeURIComponent(picked.poketrace_id)}?watchlist=0`, { method: 'POST' })
       const saved = await saveRes.json()
       if (!saved.product_id) throw new Error(saved.error || 'Could not save this card.')
       const res = await apiFetch(`/add-to-collection/${saved.product_id}`, {
@@ -127,7 +127,7 @@ export default function QuickAdd({ onClose, onAdded }) {
             {added.map(a => (
               <li key={a.key} className="flex items-start gap-2 text-sm">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" className="w-4 h-4 mt-0.5 text-up-bright shrink-0" aria-hidden="true"><path d="m5 12 5 5 9-10" /></svg>
-                <span className="min-w-0 break-words"><span className="font-semibold">{a.name}</span> · {conditionLabel(a.condition)} · qty {a.quantity}{a.price_paid.trim() !== '' && ` · paid ${money(a.price_paid)}`}</span>
+                <span className="min-w-0 break-words"><span className="font-semibold">{a.name}</span>, {conditionLabel(a.condition)}, qty {a.quantity}{a.price_paid.trim() !== '' && `, paid ${money(a.price_paid)}`}</span>
               </li>
             ))}
           </ul>

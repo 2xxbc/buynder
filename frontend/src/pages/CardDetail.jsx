@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { momentDate } from '../components/moment'
+import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { Line } from 'react-chartjs-2'
 import { Chart as ChartJS, CategoryScale, LinearScale, PointElement, LineElement, Tooltip } from 'chart.js'
 import { apiFetch } from '../config'
@@ -7,7 +8,14 @@ import { useAuth } from '../AuthContext'
 import CardImage from '../components/CardImage'
 import Change from '../components/Change'
 import Modal from '../components/Modal'
-import { btn, chip, field, label, money, token, CONDITIONS, conditionLabel } from '../components/ui'
+import { btn, chip, field, label, money, token, CONDITIONS, conditionLabel, conditionOptions, splitPick } from '../components/ui'
+import { SIGN_NOTE } from '../components/ui'
+import LpSigns from '../components/LpSigns'
+import AlertForm from '../components/AlertForm'
+import { EMPTY_ALERT } from '../components/alertRules'
+import MoneyInput from '../components/MoneyInput'
+import { readMoney } from '../components/salePrice'
+import { recordedMs, dayText, inLastDays, onOrBeforeDaysAgo } from '../components/priceDays'
 
 ChartJS.register(CategoryScale, LinearScale, PointElement, LineElement, Tooltip)
 
@@ -25,15 +33,13 @@ const PUBLIC_RANGES = ['7d', '1m']
 const isPoketraceId = id => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(id || '')
 const isProductId = id => /^\d{1,10}$/.test(id || '')
 
-// The backend has no /alerts, /create-alert or /delete-alert routes yet. Flip this on once it does.
-const ALERTS_ENABLED = false
+// Price alerts: /alerts, /create-alert, /delete-alert (app.py); alerts/engine.py checks them nightly, one digest per user
 
 // % change over the last N days, using the closest recorded price on or before that day
 function changeOver(sorted, latest, days, now) {
-  const target = now - days * 86400000
   let past = null
   for (const h of sorted) {
-    if (new Date(h.recorded_at).getTime() <= target) past = h.price
+    if (onOrBeforeDaysAgo(h.recorded_at, now, days)) past = h.price      // same UTC-day rule as the chart range and the labels (components/priceDays.js)
   }
   if (!past) return null
   return ((latest - past) / past) * 100
@@ -61,7 +67,8 @@ function PriceBasis({ info, countsAvailable }) {
   const others = Object.entries(info.sales_30d_by_source || {}).filter(([src]) => src !== info.source)
   const also = others.length ? ` (plus ${others.map(([src, k]) => `${k} on ${src}`).join(', ')})` : ''
   let text
-  if (info.status === 'ok') text = `${info.source === 'eBay' ? 'Recent sales' : `${info.source} market price`} · ${n} sales in the last 30 days${also}`
+  if (info.loaded === false) text = 'Not loaded yet. Reload the page in a minute to try again.'
+  else if (info.status === 'ok') text = `${info.source === 'eBay' ? 'Recent sales' : `${info.source} market price`} · ${n} sales in the last 30 days${also}`
   else if (info.status === 'low') text = `${info.source === 'eBay' ? 'Based' : `${info.source} price · based`} on only ${n} ${n === 1 ? 'sale' : 'sales'} in the last 30 days${also}`
   else if (info.status === 'none') text = countsAvailable === false
     ? 'TCGplayer hasn\'t updated this price in over 30 days, so we don\'t show it.'
@@ -83,7 +90,8 @@ function PriceBasis({ info, countsAvailable }) {
 // Small lines on each condition button: sales behind the price, which site, and when it last sold
 function SalesTag({ info, active }) {
   const tone = active ? 'text-stage/80' : 'text-chalk-soft'
-  const lines = info.status === 'ok' ? [`${info.sales_30d} sales · ${info.source}`]
+  const lines = info.loaded === false ? []
+    : info.status === 'ok' ? [`${info.sales_30d} sales · ${info.source}`]
     : info.status === 'low' ? [`Low data · ${info.sales_30d}`, info.source]
     : info.status === 'none' ? []                 // the price spot already says "No recent sales"
     : [info.source]                               // counts unavailable
@@ -96,22 +104,32 @@ function SalesTag({ info, active }) {
 // Price by grade (PSA 10, CGC 9.5 ...): eBay sales of graded copies, from data the page already loads.
 // Same honesty rules as conditions: no sale in 30 days = "No recent sales" (with the last sale), and
 // fewer than 10 sales ever = "Low data". Counts are PokeTrace's lifetime totals, marked as approximate.
-function GradedPrices({ grades }) {
+function GradedPrices({ grades, selected }) {
+  const picked = grades.find(g => g.key === selected)
+  const sectionRef = useRef(null)
+  useEffect(() => { if (selected) sectionRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' }) }, [selected])
   const companies = [...new Set(grades.map(g => g.company))]
   return (
-    <section aria-labelledby="graded-heading" className="glass rounded-panel p-5 sm:p-6">
+    <section ref={sectionRef} aria-labelledby="graded-heading" className="glass rounded-panel p-5 sm:p-6">
       <h2 id="graded-heading" className="font-semibold">Price by grade</h2>
       <p className="mt-1 text-xs text-chalk-soft">
         eBay sales of graded copies. A price shows only if that grade sold in the last 30 days; sale counts are
         lifetime totals and approximate.
       </p>
+      {selected && (
+        <p className="mt-3 rounded-chip bg-chalk/10 px-3 py-2 text-sm" role="status">
+          {picked
+            ? <>From your scan: <strong>{picked.company} {picked.grade}</strong> {picked.price != null ? <>sells for about <strong className="tabular-nums">{money(picked.price)}</strong>.</> : <>has no sale in the last 30 days{picked.last_price != null ? <> (last {money(picked.last_price)})</> : null}.</>}</>
+            : <>From your scan: no price for {selected.replace('_', ' ').replace('_', '.')} on this card yet.</>}
+        </p>
+      )}
       <div className="mt-4 space-y-4">
         {companies.map(company => (
           <div key={company}>
             <h3 className="text-sm font-semibold text-chalk-soft">{company}</h3>
             <ul className="mt-2 flex gap-2 overflow-x-auto -mx-1 px-1 pb-1">
               {grades.filter(g => g.company === company).map(g => (
-                <li key={g.key} className="shrink-0 w-[7.5rem] rounded-chip bg-chalk/[0.06] px-3 py-2.5">
+                <li key={g.key} className={`shrink-0 w-[7.5rem] rounded-chip px-3 py-2.5 ${g.key === selected ? 'bg-chalk/15 ring-2 ring-volt' : 'bg-chalk/[0.06]'}`}>
                   <span className="block text-xs text-chalk-soft">{company} {g.grade}</span>
                   <span className={`block mt-0.5 font-bold tabular-nums ${g.status === 'low' ? 'opacity-70' : ''}`}>
                     {g.price != null ? money(g.price) : <span className="text-xs font-semibold">No recent sales</span>}
@@ -136,7 +154,7 @@ function GradedPrices({ grades }) {
 
 function Stats({ history, currentPrice, now }) {
   if (!history || history.length < 2) return null
-  const sorted = [...history].sort((a, b) => new Date(a.recorded_at) - new Date(b.recorded_at))
+  const sorted = [...history].sort((a, b) => recordedMs(a.recorded_at) - recordedMs(b.recorded_at))
   const latest = currentPrice ?? sorted[sorted.length - 1].price
   const stats = [
     { label: '7 days', value: changeOver(sorted, latest, 7, now) },
@@ -167,7 +185,7 @@ function PriceChart({ points }) {
   const line = token('--color-chalk')
   const faint = token('--color-chalk-soft')
   const data = {
-    labels: points.map(h => new Date(h.recorded_at).toLocaleDateString()),
+    labels: points.map(h => dayText(h.recorded_at)),
     datasets: [{
       label: 'Price',
       data: points.map(h => h.price),
@@ -233,7 +251,12 @@ function Skeleton() {
 
 function CardDetail() {
   const { poketraceId, productId } = useParams()
+  const fromCollection = useLocation().state?.from === 'collection'   // set by the links on the Collection page
+  // ?grade=PSA_10 comes from a scanned slab; anything that isn't a company_grade key is ignored
+  const [query] = useSearchParams()
+  const wantedGrade = /^[A-Z]{2,7}_\d{1,2}(_5)?$/.test(query.get('grade') || '') ? query.get('grade') : null
   const { user, loading: authLoading } = useAuth()
+  const ALERTS_ENABLED = Boolean(user?.alerts_enabled)   // the server's switch (ALERTS_ENABLED in .env), off by default
   const navigate = useNavigate()
 
   const [card, setCard] = useState(null)
@@ -251,7 +274,8 @@ function CardDetail() {
   const [showAddModal, setShowAddModal] = useState(false)
   const [addForm, setAddForm] = useState({ quantity: 1, price_paid: '', priority: 'normal', condition: 'NEAR_MINT' })
   const [showAlertModal, setShowAlertModal] = useState(false)
-  const [alertForm, setAlertForm] = useState({ alert_type: 'above', threshold: '' })
+  const [alertForm, setAlertForm] = useState(EMPTY_ALERT)
+  const [alertError, setAlertError] = useState('')
 
   function loadAlerts(id) {
     if (!ALERTS_ENABLED) return
@@ -297,7 +321,7 @@ function CardDetail() {
         const res = await apiFetch(`/public-card/${encodeURIComponent(poketraceId)}`)
         const data = await res.json()
         if (cancelled) return
-        if (!res.ok || data.error) { setFailed(true); return }
+        if (!res.ok || data.error) { setFailed(data.code === 'browse_limit' ? 'limit' : true); return }
         setCard({
           id: null,
           poketrace_id: data.poketrace_id,
@@ -317,6 +341,8 @@ function CardDetail() {
 
     load()
     return () => { cancelled = true }
+    // loadAlerts only reads the server's alerts switch (part of `user`, already listed) and the id it is given
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user, authLoading, poketraceId, productId, reloadKey])
 
   // Price + recent sales for the chosen condition
@@ -326,7 +352,7 @@ function CardDetail() {
     apiFetch(`/card-prices/${encodeURIComponent(card.poketrace_id)}?condition=${condition}`)
       .then(res => res.json())
       .then(data => {
-        if (cancelled) return
+        if (cancelled || data.code === 'browse_limit') return
         setCondData(data)
         // The API returns every condition's price at once; older API versions only send this one
         if (data?.prices && typeof data.prices === 'object' && Object.keys(data.prices).length) setCondPrices(data.prices)
@@ -338,7 +364,7 @@ function CardDetail() {
 
   function saveToWatchlist() {
     if (!user) { alert('Log in or create an account to save cards.'); return }
-    apiFetch(`/save-card-poketrace/${encodeURIComponent(card.poketrace_id)}`)
+    apiFetch(`/save-card-poketrace/${encodeURIComponent(card.poketrace_id)}`, { method: 'POST' })
       .then(res => res.json())
       .then(() => setReloadKey(k => k + 1))
   }
@@ -354,7 +380,17 @@ function CardDetail() {
       })
   }
 
+  // The Add button is locked while a save is running (a double click used to add the card twice)
+  const addingRef = useRef(false)
+  const [addingNow, setAddingNow] = useState(false)
   async function addToCollection() {
+    if (addingRef.current) return
+    addingRef.current = true
+    setAddingNow(true)
+    try { await addToCollectionOnce() } finally { addingRef.current = false; setAddingNow(false) }
+  }
+
+  async function addToCollectionOnce() {
     if (!card) return
 
     let id = card.id
@@ -362,12 +398,12 @@ function CardDetail() {
     // Fresh search result has no product id yet — save it first
     if (!id) {
       try {
-        const saveRes = await apiFetch(`/save-card-poketrace/${encodeURIComponent(card.poketrace_id)}?watchlist=0`)
+        const saveRes = await apiFetch(`/save-card-poketrace/${encodeURIComponent(card.poketrace_id)}?watchlist=0`, { method: 'POST' })
         const saved = await saveRes.json()
         id = saved.product_id
-        if (!id) { alert('Could not save this card. Please try again.'); return }
+        if (!id) { alert('Could not save this card. Check your connection and try again.'); return }
       } catch {
-        alert('Could not save this card. Please try again.')
+        alert('Could not save this card. Check your connection and try again.')
         return
       }
     }
@@ -379,9 +415,10 @@ function CardDetail() {
         body: JSON.stringify({
           quantity: parseInt(addForm.quantity) || 1,
           // Blank = "I don't know what I paid" (not $0), so it stays out of P&L
-          price_paid: addForm.price_paid.trim() === '' ? null : parseFloat(addForm.price_paid),
+          price_paid: addForm.price_paid.trim() === '' ? null : addForm.price_paid.trim(),     // the server reads it by the same money rule (1,250 and 12,5)
           priority: addForm.priority,
-          condition: addForm.condition
+          condition: splitPick(addForm.condition).condition,
+          ...(splitPick(addForm.condition).sign ? { sign: splitPick(addForm.condition).sign } : {})
         })
       })
       const result = await res.json()
@@ -390,29 +427,35 @@ function CardDetail() {
         setAddForm({ quantity: 1, price_paid: '', priority: 'normal', condition: 'NEAR_MINT' })
         alert(`Added ${card.name} to your collection!`)
       } else {
-        alert(result.error || 'Could not add to collection.')
+        alert(result.error || 'Could not add this card to your collection. Please try again.')
       }
     } catch {
-      alert('Could not add to collection.')
+      alert('Could not add this card to your collection. Check your connection and try again; if it keeps failing, reload the page.')
     }
   }
 
-  function createAlert() {
-    if (!card || !alertForm.threshold) return
-
-    apiFetch(`/create-alert/${card.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        alert_type: alertForm.alert_type,
-        threshold: parseFloat(alertForm.threshold) || 0
+  async function createAlert() {
+    if (!card || !alertForm.value) return
+    setAlertError('')
+    const pct = alertForm.rule === 'drop_pct' || alertForm.rule === 'rise_pct'
+    const val = readMoney(alertForm.value, { word: pct ? 'percent' : 'price' })
+    if (val.error) { setAlertError(val.error); return }
+    const min = pct && String(alertForm.min_change ?? '').trim() !== '' ? readMoney(alertForm.min_change, { word: 'minimum change' }) : null
+    if (min && min.error) { setAlertError(min.error); return }
+    try {
+      const res = await apiFetch(`/create-alert/${card.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...alertForm, value: val.value, min_change: min ? min.value : '' })
       })
-    })
-      .then(() => {
-        setShowAlertModal(false)
-        setAlertForm({ alert_type: 'above', threshold: '' })
-        loadAlerts(card.id)
-      })
+      const data = await res.json()
+      if (!res.ok || !data.success) { setAlertError(data.error || 'Could not create the alert.'); return }
+      setShowAlertModal(false)
+      setAlertForm(EMPTY_ALERT)
+      loadAlerts(card.id)
+    } catch {
+      setAlertError('Could not reach the server. Please try again.')
+    }
   }
 
   function deleteAlert(alertId) {
@@ -451,6 +494,7 @@ function CardDetail() {
   if (productId && !authLoading && !user) {
     return <NotAvailable text="Log in to see this card from your watchlist." />
   }
+  if (failed === 'limit') return null   // the notice at the top of the page says why
   if (failed) {
     return <NotAvailable text="We couldn't load this card. It may have been removed, or the price service is busy." />
   }
@@ -460,7 +504,7 @@ function CardDetail() {
   const days = RANGES.find(r => r.key === chartRange)?.days ?? 30
   const filteredHistory = days === Infinity
     ? history
-    : history.filter(h => new Date(h.recorded_at).getTime() >= now - days * 86400000)
+    : history.filter(h => inLastDays(h.recorded_at, now, days))
   const rangeChange = filteredHistory.length >= 2 && filteredHistory[0].price
     ? ((filteredHistory[filteredHistory.length - 1].price - filteredHistory[0].price) / filteredHistory[0].price) * 100
     : null
@@ -469,6 +513,7 @@ function CardDetail() {
   // Honest prices: each condition comes with its 30-day TCGplayer sale count and a status
   // (ok / low / none; null when sale counts aren't available right now). See /card-prices in app.py.
   const condInfo = condData?.conditions?.[condition]
+  const tcg = condData?.tcgplayer?.market != null ? condData.tcgplayer : null
   const shownPrice = condData ? condData.price : (condition === 'NEAR_MINT' ? card?.latest_price : null)
   const signalLabel = signal?.signal ? signal.signal.charAt(0) + signal.signal.slice(1).toLowerCase() : null
 
@@ -476,13 +521,17 @@ function CardDetail() {
     <div className="max-w-6xl mx-auto">
       {/* Sticks under the header so there's always a way out, however far down you scroll */}
       <div className="sticky top-[65px] md:top-[81px] z-20 -mx-4 px-4 py-2 mb-4 flex items-center justify-between pointer-events-none">
-        <button type="button" onClick={goBack}
-          className="pointer-events-auto inline-flex items-center gap-1.5 pl-3 pr-4 h-10 rounded-full bg-stage-raised border border-chalk/10 shadow-float text-sm font-semibold text-chalk-soft hover:text-chalk transition-colors">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-          Back
-        </button>
+        {(() => {
+          const cls = 'pointer-events-auto inline-flex items-center gap-1.5 pl-3 pr-4 h-10 rounded-full bg-stage-raised border border-chalk/10 shadow-float text-sm font-semibold text-chalk-soft hover:text-chalk transition-colors'
+          const arrow = (
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="w-4 h-4" aria-hidden="true">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          )
+          return fromCollection
+            ? <Link to="/collection" className={cls}>{arrow}Back to my collection</Link>
+            : <button type="button" onClick={goBack} className={cls}>{arrow}Back</button>
+        })()}
         <button type="button" onClick={goBack} aria-label="Close card" title="Close (Esc)"
           className="pointer-events-auto w-10 h-10 rounded-full bg-stage-raised border border-chalk/10 shadow-float flex items-center justify-center text-chalk-soft hover:text-chalk transition-colors">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-4 h-4" aria-hidden="true">
@@ -504,10 +553,27 @@ function CardDetail() {
               <h1 className="font-display text-3xl sm:text-4xl font-semibold leading-tight tracking-tight break-words">{card.name}</h1>
               <p className="mt-1 text-chalk-soft">{card.set_name}</p>
 
-              <div className="mt-5 flex flex-wrap items-end gap-x-4 gap-y-2">
-                <p className="font-display text-4xl sm:text-5xl font-semibold tabular-nums">
+              {tcg && (
+                <div className="mt-5">
+                  <p className="text-sm text-chalk-soft">TCGplayer Market · {tcg.printing}</p>
+                  <p className="font-display text-4xl sm:text-5xl font-semibold tabular-nums">{money(tcg.market)}</p>
+                  <p className="mt-1 text-sm text-chalk-soft">
+                    {tcg.low != null && tcg.high != null && <>Low {money(tcg.low)} · High {money(tcg.high)} · </>}
+                    TCGplayer, {dayLabel(tcg.date, { month: 'short', day: 'numeric' })}
+                    {' · '}<a href={tcg.url} target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:no-underline">View on TCGplayer</a>
+                  </p>
+                  {tcg.printings?.length > 1 && (
+                    <p className="mt-1 text-xs text-chalk-soft">
+                      Other printings: {tcg.printings.slice(1).map(x => `${x.printing} ${money(x.market)}`).join(' · ')}
+                    </p>
+                  )}
+                  <p className="mt-4 text-sm text-chalk-soft">By condition, from recent sales (PokeTrace)</p>
+                </div>
+              )}
+              <div className={`${tcg ? 'mt-1' : 'mt-5'} flex flex-wrap items-end gap-x-4 gap-y-2`}>
+                <p className={`font-display ${tcg ? 'text-2xl sm:text-3xl' : 'text-4xl sm:text-5xl'} font-semibold tabular-nums`}>
                   {shownPrice != null ? money(shownPrice)
-                    : <span className="text-2xl text-chalk-soft">{condInfo?.status === 'none' ? 'No recent sales' : 'No price'}</span>}
+                    : <span className="text-2xl text-chalk-soft">{condInfo?.loaded === false ? 'Not loaded' : condInfo?.status === 'none' ? 'No recent sales' : 'No price'}</span>}
                 </p>
                 <p className="pb-1.5 text-sm text-chalk-soft">{conditionLabel(condition)}</p>
               </div>
@@ -554,7 +620,7 @@ function CardDetail() {
                             active ? 'bg-chalk text-stage' : 'bg-chalk/[0.06] hover:bg-chalk/10 text-chalk'}`}>
                           <span className={`block text-xs ${active ? 'text-stage/80' : 'text-chalk-soft'}`}>{c.label}</span>
                           <span className={`block mt-0.5 font-bold tabular-nums ${info?.status === 'low' ? 'opacity-70' : ''}`}>
-                            {price != null ? money(price) : info?.status === 'none' ? <span className="text-xs font-semibold">No recent sales</span> : '—'}
+                            {price != null ? money(price) : info?.loaded === false ? <span className="text-xs font-semibold">Not loaded</span> : info?.status === 'none' ? <span className="text-xs font-semibold">No recent sales</span> : '—'}
                           </span>
                           {info && <SalesTag info={info} active={active} />}
                         </button>
@@ -567,10 +633,11 @@ function CardDetail() {
                     ? 'TCGplayer prices. Sale counts are unavailable right now, so these prices are not checked against recent sales.'
                     : `Prices from TCGplayer, or eBay when only eBay has sold that condition lately (always labelled). Sales = last ${condData?.window_days || 30} days; "Low data" = fewer than ${condData?.low_data_below || 10}.`}
                 </p>
+                <LpSigns signs={condData?.lp_signs} />
               </section>
             )}
 
-            {condData?.graded?.length > 0 && <GradedPrices grades={condData.graded} />}
+            {condData?.graded?.length > 0 && <GradedPrices grades={condData.graded} selected={wantedGrade} />}
 
             {/* ── Actions ── */}
             <div className="space-y-3">
@@ -597,22 +664,25 @@ function CardDetail() {
                     disabled={!!user && !card.id}
                     onClick={() => user ? setShowAlertModal(true) : alert('Log in or create an account to set price alerts.')}>
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" className="w-4 h-4" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9" /><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0" /></svg>
-                    Discord price alert
+                    Price alert
                   </button>
                 )}
               </div>
               {ALERTS_ENABLED && user && !card.id && (
-                <p className="text-xs text-chalk-soft">Add this card to your watchlist to set a Discord price alert.</p>
+                <p className="text-xs text-chalk-soft">Add this card to your watchlist or collection to set a price alert.</p>
               )}
 
               {existingAlerts.length > 0 && (
                 <div className="glass rounded-panel p-4">
-                  <p className="text-sm font-semibold mb-2">Your alerts</p>
+                  <p className="text-sm font-semibold mb-2">Your alerts <Link to="/alerts" className="font-normal text-chalk-soft underline underline-offset-4 hover:text-chalk">(all alerts)</Link></p>
                   <ul className="divide-y divide-chalk/10">
                     {existingAlerts.map(a => (
-                      <li key={a.id} className="flex items-center justify-between py-2 text-sm">
+                      <li key={a.id} className="flex items-center justify-between gap-3 py-2 text-sm">
                         <span className="tabular-nums">
-                          {a.alert_type === 'above' ? 'Rises above' : a.alert_type === 'below' ? 'Drops below' : 'Changes by'} ${a.threshold}
+                          When it {a.text}
+                          {a.last_triggered_at && (
+                            <span className="block text-xs text-chalk-soft">Last alert {momentDate(a.last_triggered_at)} at {money(a.last_trigger_price)}</span>
+                          )}
                         </span>
                         <button type="button" onClick={() => deleteAlert(a.id)} className={btn.danger}>Remove</button>
                       </li>
@@ -712,16 +782,17 @@ function CardDetail() {
               </div>
               <div>
                 <label htmlFor="add-paid" className={label}>Price paid (each)</label>
-                <input id="add-paid" type="number" step="0.01" min="0" placeholder="Optional" value={addForm.price_paid}
-                  onChange={e => setAddForm({ ...addForm, price_paid: e.target.value })} className={field} />
+                <MoneyInput id="add-paid" placeholder="Optional" word="price paid" value={addForm.price_paid}
+                  onChange={e => setAddForm({ ...addForm, price_paid: e.target.value })} />
               </div>
             </div>
             <div>
               <label htmlFor="add-cond" className={label}>Condition</label>
               <select id="add-cond" value={addForm.condition}
                 onChange={e => setAddForm({ ...addForm, condition: e.target.value })} className={field}>
-                {CONDITIONS.map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                {conditionOptions(user?.condition_signs).map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
               </select>
+              {/[+-]$/.test(addForm.condition) && <p className="text-xs text-chalk-soft mt-1">{SIGN_NOTE}</p>}
             </div>
             <div>
               <label htmlFor="add-priority" className={label}>Priority</label>
@@ -734,28 +805,14 @@ function CardDetail() {
           </div>
           <div className="flex gap-3 mt-6">
             <button type="button" onClick={() => setShowAddModal(false)} className={`${btn.secondary} flex-1`}>Cancel</button>
-            <button type="button" onClick={addToCollection} className={`${btn.primary} flex-1`}>Add</button>
+            <button type="button" onClick={addToCollection} disabled={addingNow} className={`${btn.primary} flex-1`}>{addingNow ? 'Adding…' : 'Add'}</button>
           </div>
         </Modal>
       )}
 
       {showAlertModal && (
-        <Modal title="Discord price alert" subtitle={`${card?.name}, ${card?.set_name}`} onClose={() => setShowAlertModal(false)}>
-          <div className="space-y-4">
-            <div>
-              <label htmlFor="alert-type" className={label}>Alert me when the price</label>
-              <select id="alert-type" value={alertForm.alert_type}
-                onChange={e => setAlertForm({ ...alertForm, alert_type: e.target.value })} className={field}>
-                <option value="above">Rises to</option>
-                <option value="below">Drops to</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="alert-threshold" className={label}>Price ($)</label>
-              <input id="alert-threshold" type="number" step="0.01" placeholder="400.00" value={alertForm.threshold}
-                onChange={e => setAlertForm({ ...alertForm, threshold: e.target.value })} className={field} />
-            </div>
-          </div>
+        <Modal title="Price alert" subtitle={`${card?.name}, ${card?.set_name}`} onClose={() => { setShowAlertModal(false); setAlertError('') }}>
+          <AlertForm form={alertForm} setForm={setAlertForm} error={alertError} />
           <div className="flex gap-3 mt-6">
             <button type="button" onClick={() => setShowAlertModal(false)} className={`${btn.secondary} flex-1`}>Cancel</button>
             <button type="button" onClick={createAlert} className={`${btn.primary} flex-1`}>Create alert</button>

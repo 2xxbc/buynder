@@ -17,7 +17,7 @@ export default function useCardSearch(query, minLength = 2) {
     const timeout = setTimeout(() => {
       apiFetch(`/poketrace-search/${encodeURIComponent(q)}`)
         .then(res => res.json())
-        .then(data => { if (!cancelled) setState({ for: q, results: data.results || [], hint: data.hint || null, cursor: data.next_cursor || null }) })
+        .then(data => { if (!cancelled) setState({ for: q, results: data.results || [], hint: data.hint || (data.code === 'browse_limit' ? data.error : null), cursor: data.next_cursor || null }) })
         .catch(() => { if (!cancelled) setState({ for: q, results: [], hint: null, cursor: null }) })
     }, 400)
     return () => { cancelled = true; clearTimeout(timeout) }
@@ -29,7 +29,7 @@ export default function useCardSearch(query, minLength = 2) {
     apiFetch(`/poketrace-search/${encodeURIComponent(state.for)}?cursor=${encodeURIComponent(state.cursor)}`)
       .then(res => res.json())
       .then(data => setState(s => {
-        if (s.for !== state.for) return s  // the query changed while this page was loading
+        if (s.for !== state.for || data.error) return s  // the query changed while this page was loading, or it was refused
         const seen = new Set(s.results.map(r => r.poketrace_id))
         return { ...s, results: [...s.results, ...(data.results || []).filter(r => !seen.has(r.poketrace_id))], cursor: data.next_cursor || null }
       }))

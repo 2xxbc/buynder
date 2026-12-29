@@ -1,0 +1,31 @@
+# buynder-alert-bot.service: the Buynder Discord bot. Every minute it sends queued daily alert digests as DMs.
+# It's NOT the Pi's LazyAssistant bot: it has its own token (DISCORD_BOT_TOKEN in .env).
+# Install:  sudo cp ~/pokemarket/deploy/buynder-alert-bot.service /etc/systemd/system/
+#           sudo systemctl daemon-reload && sudo systemctl enable --now buynder-alert-bot
+# Check:    systemctl status buynder-alert-bot      journalctl -u buynder-alert-bot -n 50
+# Remove:   sudo systemctl disable --now buynder-alert-bot && sudo rm /etc/systemd/system/buynder-alert-bot.service
+
+[Unit]
+Description=Buynder Discord alert bot (sends daily price alert DMs)
+After=network-online.target mysql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=youruser
+Group=youruser
+WorkingDirectory=/path/to/buynder
+# -m runs alerts/discord_bot.py as part of the alerts package; -u prints log lines right away (journalctl)
+ExecStart=/path/to/buynder/venv/bin/python -u -m alerts.discord_bot
+# A wrong token makes the bot exit with an error: wait a minute before trying again instead of hammering Discord
+Restart=on-failure
+RestartSec=60
+# systemctl stop: the bot finishes the DM it's sending, then exits
+KillSignal=SIGTERM
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+
+[Install]
+WantedBy=multi-user.target

@@ -13,6 +13,7 @@ about 1 request per 20 cards of each added set.
 """
 import os, sys, time, requests, mysql.connector
 from dotenv import load_dotenv
+import pt_alert
 
 load_dotenv()
 API_KEY = os.getenv("POKETRACE_API_KEY")
@@ -38,6 +39,7 @@ def poketrace_sets():
         if cursor_token:
             params["cursor"] = cursor_token
         r = requests.get("https://api.poketrace.com/v1/sets", headers=headers, params=params, timeout=60)
+        pt_alert.note(r)
         if r.status_code != 200:
             sys.exit(f"PokeTrace /sets returned {r.status_code}; nothing changed.")
         body = r.json()

@@ -11,9 +11,20 @@ export const API_URL = host.endsWith('buyndermarket.com')
   : `http://${host}:${apiPort}`
 
 // Wrapper around fetch that always sends the session cookie.
+// The site's daily browsing limit answers 429 with code "browse_limit" from any price page: announce it once here, and
+// BrowseLimitNotice shows the message whichever page asked.
+export const BROWSE_LIMIT = 'buynder:browse-limit'
+
 export function apiFetch(path, options = {}) {
   return fetch(`${API_URL}${path}`, {
     ...options,
     credentials: 'include',
+  }).then(res => {
+    if (res.status === 429) {
+      res.clone().json()
+        .then(d => { if (d?.code === 'browse_limit') window.dispatchEvent(new CustomEvent(BROWSE_LIMIT, { detail: d })) })
+        .catch(() => {})
+    }
+    return res
   })
 }

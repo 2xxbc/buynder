@@ -35,6 +35,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import requests                                               # noqa: E402
 from common import LLM, db_connect, fit_discord, load_env, redact, send_discord   # noqa: E402
 from runlog import REPO, Run, is_local_time, read_runs                       # noqa: E402
+sys.path.insert(0, os.path.join(REPO, "scripts"))
+from check_known_holes import summary_line as known_holes_line           # noqa: E402
 
 AGENT = "ops_report"
 URLS = {"site": "https://buyndermarket.com/", "api": "http://localhost:5050/",
@@ -417,6 +419,8 @@ def main():
         run.step("Sending the report")
         head = f"**Ops report, {datetime.now().strftime('%a %b %d')}**"
         lines = ([f"🚨 **URGENT:** " + "; ".join(urgent)] if urgent else []) + [head]
+        if not args.sample:                                   # --sample uses no network
+            lines.append(known_holes_line())
         if text:
             lines += text.splitlines()
         else:

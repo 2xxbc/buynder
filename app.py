@@ -1,8 +1,11 @@
-from flask import Flask, request, jsonify, session
+import secrets
+import json_input
+from flask import Flask, request, jsonify, session, g, has_request_context
 from flask.sessions import SecureCookieSessionInterface
 from flask_cors import CORS
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from flask_limiter import Limiter
+from timeutil import utc_iso  # times for the browser, marked UTC
 from flask_limiter.util import get_remote_address
 import bcrypt
 import mysql.connector
@@ -10,12 +13,26 @@ import os
 import requests
 import pytesseract
 from PIL import Image
+import safe_image
+import pt_budget
+import password_rules
+import security_emails
 import io
 import re
 import ipaddress
 import time
 from datetime import timedelta
 from dotenv import load_dotenv
+import tcg_prices
+import pt_alert  # DM the owner when PokeTrace requests run low
+import session_epoch  # password reset signs out other devices (migration 012)
+import login_emails  # welcome email, confirm link and the new-device email (off until a key is set and migration 018 is run)
+import password_reset  # the "Forgot password?" emailed link (off until an email key is set)
+import scanner_ocr  # reading card photos and graded slab labels
+import scan_history  # the scan history log (scan_log table) and the owner-only Recent scans page
+import price_rules
+from price_rules import (CHECK_MAX_DAYS, CONDITION_KEYS, LOW_DATA_SALES, SALES_WINDOW_DAYS, condition_summary,
+                         graded_summary, store_condition_rows)
 
 load_dotenv()
 
@@ -31,11 +48,49 @@ app.config.update(
     PERMANENT_SESSION_LIFETIME=timedelta(days=30),
     MAX_CONTENT_LENGTH=16 * 1024 * 1024,  # refuse uploads/requests over 16 MB (scanner photos are far smaller)
 )
-# Addresses the API is opened at over plain http while testing on the LAN / Tailscale: localhost plus
-# DEV_HOSTS from .env (comma-separated, e.g. DEV_HOSTS=192.168.1.20,100.x.y.z), so no IPs live in the code.
-DEV_HOSTS = {"localhost"} | {h.strip().lower() for h in os.getenv("DEV_HOSTS", "").split(",") if h.strip()}
+# Addresses the API is opened at over plain http while testing on the LAN / Tailscale: localhost, this
+# machine's own current LAN/Tailscale addresses and <hostname>.local (read from the system at startup, so a
+# new address after a power cut works after a restart), plus DEV_HOSTS from .env (comma-separated, e.g.
+# DEV_HOSTS=192.168.1.20,100.x.y.z). No IPs live in the code.
+from host_addresses import own_hostnames  # noqa: E402
+
+DEV_HOSTS = ({"localhost"} | own_hostnames()
+             | {h.strip().lower() for h in os.getenv("DEV_HOSTS", "").split(",") if h.strip()})
 
 # CORS with credentials so session cookies work cross-origin (dev frontend on :5173, prod build on :5180)
+PUBLIC_ORIGINS = {"https://buyndermarket.com", "https://www.buyndermarket.com"}
+LAN_ORIGINS = {f"http://{h}:{port}" for h in DEV_HOSTS for port in (5173, 5180)}
+
+
+def origin_allowed(origin):
+    """May a browser page from `origin` make a request that changes things? Our own pages only: the public https site, or (for requests that
+    did NOT come through the public tunnel) the LAN/Tailscale dev pages."""
+    if origin in PUBLIC_ORIGINS:
+        return True
+    return origin in LAN_ORIGINS and not via_tunnel()
+
+
+@app.before_request
+def refuse_cross_site_changes():
+    """Cross-site request forgery guard: a request that changes something (POST, PUT, PATCH, DELETE) with an Origin header that is not one of our
+    own pages is refused. Requests with no Origin header (not from a browser page, or an old browser) are not affected, and neither are reads."""
+    if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        origin = request.headers.get("Origin")
+        if origin is not None and not origin_allowed(origin):
+            return {"error": "That request came from another website and was refused."}, 403
+
+
+@app.after_request
+def cors_only_public_origins_through_the_tunnel(resp):
+    """Through the public tunnel only the public https origins may be answered with CORS permission (the LAN dev origins are for direct requests)."""
+    allow = resp.headers.get("Access-Control-Allow-Origin")
+    if allow and via_tunnel() and allow not in PUBLIC_ORIGINS:
+        for h in ("Access-Control-Allow-Origin", "Access-Control-Allow-Credentials", "Access-Control-Allow-Headers", "Access-Control-Allow-Methods",
+                  "Access-Control-Expose-Headers", "Access-Control-Max-Age"):
+            resp.headers.pop(h, None)
+    return resp
+
+
 CORS(app, supports_credentials=True,
      origins=[f"http://{h}:{port}" for h in sorted(DEV_HOSTS) for port in (5173, 5180)]
      + ["https://buyndermarket.com", "https://www.buyndermarket.com"])
@@ -46,14 +101,28 @@ TUNNEL_ADDRS = {"127.0.0.1", "::1"}
 
 
 def client_ip():
+    """The visitor's address as a limit key. An IPv6 visitor is counted by their /64 (the block one home or phone line gets), because one person can
+    pick any of the billions of addresses inside it and would otherwise dodge every limit. An IPv4-in-IPv6 address counts as the IPv4 address."""
     remote = get_remote_address()
     if remote in TUNNEL_ADDRS:
         forwarded = request.headers.get("CF-Connecting-IP", "").strip()
         try:
-            return str(ipaddress.ip_address(forwarded))
+            return limit_address(forwarded)
         except ValueError:
             pass
-    return remote
+    try:
+        return limit_address(remote)
+    except ValueError:
+        return remote
+
+
+def limit_address(text):
+    ip = ipaddress.ip_address(text)
+    if ip.version == 6:
+        if ip.ipv4_mapped is not None:
+            return str(ip.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{ip}/64", strict=False))
+    return str(ip)
 
 
 def via_tunnel():
@@ -91,13 +160,65 @@ def no_store(resp):
     return resp
 
 
+@app.after_request
+def api_host_headers(resp):
+    """api.buyndermarket.com reaches Flask straight from the tunnel, without Caddy, so the basic safety headers are
+    added here. Only for that name: for the site's own /api Caddy already sends them."""
+    if request.host.split(":")[0].lower() == "api.buyndermarket.com":
+        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["X-Frame-Options"] = "DENY"
+        if '"scheme":"https"' in request.headers.get("Cf-Visitor", ""):
+            resp.headers["Strict-Transport-Security"] = "max-age=15552000"
+    return resp
+
+
 # Rate limiting — caps how often an IP can hit sensitive routes (blocks brute-force)
-limiter = Limiter(
-    client_ip,            # limit per real visitor IP
+import shared_limits  # noqa: E402  (registers the shared "buynder-shared://" storage)
+
+
+def visitor_key():
+    """Who a per-minute / per-day limit counts: a logged-in person by ACCOUNT (many people share one venue or phone-network address), a logged-out
+    visitor by address. The login, signup and password limits keep counting by address and account as before (they use client_ip directly)."""
+    try:
+        if current_user.is_authenticated:
+            return f"acct:{current_user.get_id()}"
+    except Exception:
+        pass
+    return client_ip()
+
+
+class AppLimiter(Limiter):
+    """The ordinary limiter (counts in memory, per worker) that also drives the shared one: switching it off (tests), or resetting it, does the same to `shared_limiter`."""
+    partner = None
+
+    @property
+    def enabled(self):
+        return self.__dict__.get("_enabled", True)
+
+    @enabled.setter
+    def enabled(self, value):
+        self.__dict__["_enabled"] = value
+        if self.partner is not None:
+            self.partner.enabled = value
+
+    def reset(self):
+        super().reset()
+        if self.partner is not None:
+            self.partner.reset()
+
+
+limiter = AppLimiter(
+    visitor_key,            # logged-in people count per account, visitors per real IP
     app=app,
     default_limits=[],    # no global cap; we limit specific routes only
     storage_uri="memory://",
 )
+
+# The limits that protect ACCOUNTS (failed logins per account and per address, signup, forgot / reset password, change password, delete-account
+# password tries) are counted in MySQL so the 3 gunicorn workers share one count and a restart does not reset it (migration 020; until it is run,
+# these count in memory per worker exactly like before). See shared_limits.py.
+shared_limiter = Limiter(client_ip, app=app, default_limits=[], storage_uri="buynder-shared://")
+limiter.partner = shared_limiter
 
 # --- Flask-Login setup ---
 login_manager = LoginManager()
@@ -113,11 +234,15 @@ class User(UserMixin):
 def load_user(user_id):
     conn = mysql.connector.connect(**db_config)
     cursor = conn.cursor(dictionary=True)
-    cursor.execute("SELECT id, username, email FROM users WHERE id = %s", (user_id,))
-    row = cursor.fetchone()
-    cursor.close()
-    conn.close()
+    try:
+        row = session_epoch.load_row(cursor, user_id)
+    finally:
+        cursor.close()
+        conn.close()
     if row:
+        # A login made before the last password reset carries an older number: treat it as logged out
+        if not session_epoch.cookie_is_current(session.get("epoch"), row.get("session_epoch")):
+            return None
         return User(row["id"], row["username"], row["email"])
     return None
 
@@ -130,8 +255,10 @@ db_config = {
     "host": os.getenv("DB_HOST"),
     "user": os.getenv("DB_USER"),
     "password": os.getenv("DB_PASSWORD"),
-    "database": os.getenv("DB_NAME")
+    "database": os.getenv("DB_NAME"),
+    "connection_timeout": 5,     # seconds to wait for the database to answer a connect (without it a hung database holds a worker until the OS gives up)
 }
+shared_limits.configure(db_config, app.secret_key)    # the shared login / signup / password limits read the table from here (migration 020)
 
 POKEMON_TCG_API_KEY = os.getenv("POKEMON_TCG_API_KEY")
 DISCORD_WEBHOOK_URL = os.getenv("DISCORD_WEBHOOK_URL")
@@ -151,7 +278,7 @@ def send_discord_alert(title, description, image_url=None, color=0xED4245):
         embed["thumbnail"] = {"url": image_url}
 
     try:
-        response = requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]})
+        response = requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
         return response.status_code == 204
     except Exception as e:
         print(f"Discord alert failed: {e}")
@@ -264,8 +391,13 @@ def delete_card(product_id):
             conn.close()
             return {"success": True, "kept": True}
 
+        if table_exists(cursor, "price_alerts"):
+            cursor.execute("DELETE FROM price_alerts WHERE product_id = %s AND user_id = %s", (product_id, current_user.id))
+
         cursor.execute("DELETE FROM price_history WHERE product_id = %s", (product_id,))
         cursor.execute("DELETE FROM alerts WHERE product_id = %s", (product_id,))
+        if table_exists(cursor, "product_condition_prices"):
+            cursor.execute("DELETE FROM product_condition_prices WHERE product_id = %s", (product_id,))
         cursor.execute("DELETE FROM products WHERE id = %s", (product_id,))
 
         conn.commit()
@@ -278,6 +410,7 @@ def delete_card(product_id):
 
 
 @app.route("/price-history/<int:product_id>")
+@limiter.limit("120 per minute;5000 per day")
 def price_history(product_id):
     try:
         import json
@@ -354,6 +487,7 @@ def price_history(product_id):
         return {"error": server_error("price_history")}, 500
 
 @app.route("/signal/<int:product_id>")
+@limiter.limit("120 per minute;5000 per day")
 def get_signal(product_id):
     try:
         conn = mysql.connector.connect(**db_config)
@@ -441,10 +575,156 @@ def known_paid(value, nullable):
     return paid
 
 
+# ---- Current value: each card at its own condition's honest price (migration 001) ----
+# Order: the item's own condition, then Near Mint (labelled), then no price at all. A price only exists when
+# that condition had a real sale in the last 30 days (price_rules.py), and a row checked more than
+# CHECK_MAX_DAYS ago is ignored. A card with no price is left out of the value and P&L, and counted.
+# Before migration 001 there are no rows, so cards keep the old value: the latest Near Mint price.
+# {hint} is FORCE INDEX (product_id) when that index exists: left to itself MySQL read the WHOLE price_history table for every
+# card (2,000 cards: 22 s; with the index 0.08 s). It is only added after checking the index is there, so a database where
+# it has another name keeps working (just slowly) instead of failing.
+LEGACY_PRICE_SQL = ("(SELECT price FROM price_history{hint} WHERE product_id = {p} "
+                    "ORDER BY recorded_at DESC LIMIT 1) AS legacy_price")
+
+
+_PH_HINT = {}
+
+
+def price_history_hint(cursor):
+    """' FORCE INDEX (product_id)' if price_history has that index, else ''. Remembered per worker once it was seen."""
+    if "v" not in _PH_HINT:
+        try:
+            cursor.execute("SHOW INDEX FROM price_history WHERE Key_name = 'product_id'")
+            _PH_HINT["v"] = " FORCE INDEX (product_id)" if cursor.fetchall() else ""
+        except Exception:
+            return ""                                                   # table missing or no rights: no hint, try again next time
+    return _PH_HINT["v"]
+
+
+_SIGNS_OK = {"yes": False, "checked": 0.0}
+
+
+def signs_supported(cursor=None):
+    """True once the LP+/LP- database change (017) has been made: collection.condition_sign and product_lp_sign_prices exist.
+    Until then every picker shows only the five normal conditions. Remembered once true; asked again at most every 30 s while false."""
+    if _SIGNS_OK["yes"]:
+        return True
+    if time.time() - _SIGNS_OK["checked"] < 30:
+        return False
+    own = cursor is None
+    conn = None
+    try:
+        if own:
+            conn = mysql.connector.connect(**db_config)
+            cursor = conn.cursor()
+        ok = (column_exists(cursor, "collection", "condition_sign") and table_exists(cursor, "product_lp_sign_prices")
+              and column_exists(cursor, "trade_offer_items", "condition_sign"))
+    except Exception:
+        return False
+    finally:
+        if own and conn is not None:
+            conn.close()
+    _SIGNS_OK["checked"] = time.time()
+    _SIGNS_OK["yes"] = bool(ok)
+    return bool(ok)
+
+
+def value_sql(cursor, product_col, condition_col):
+    """(select columns, joins) for valuing collection rows. Returns (sql, sql, honest?)."""
+    legacy = LEGACY_PRICE_SQL.format(p=product_col, hint=price_history_hint(cursor))
+    if tcg_prices.table_ready(cursor):        # + TCGplayer Market (migration 007), 3 days fresh at most
+        legacy += ", " + tcg_prices.market_sql(product_col)
+    if not table_exists(cursor, "product_condition_prices"):
+        return legacy, "", False
+    fresh = f"INTERVAL {CHECK_MAX_DAYS} DAY"
+    joins = (f"LEFT JOIN product_condition_prices own ON own.product_id = {product_col} "
+             f"AND own.card_condition = COALESCE({condition_col}, 'NEAR_MINT') AND own.checked_at >= NOW() - {fresh} "
+             f"LEFT JOIN product_condition_prices nm ON nm.product_id = {product_col} "
+             f"AND nm.card_condition = 'NEAR_MINT' AND nm.checked_at >= NOW() - {fresh}")
+    cols = ("own.price AS own_price, own.status AS own_status, own.sales_30d AS own_sales, "
+            "nm.price AS nm_price, nm.status AS nm_status, nm.sales_30d AS nm_sales, " + legacy)
+    if signs_supported(cursor):               # LP+ / LP- (migration 017): the sign itself, and its own price row when the 5 AM job made one
+        sign_col = condition_col.replace("card_condition", "condition_sign")
+        joins += (f" LEFT JOIN product_lp_sign_prices sg ON sg.product_id = {product_col} AND sg.sign = {sign_col} "
+                  f"AND {condition_col} = 'LIGHTLY_PLAYED' AND sg.checked_at >= NOW() - {fresh}")
+        cols += (f", {sign_col} AS condition_sign, sg.sign AS sg_sign, sg.price AS sg_price, sg.status AS sg_status, sg.reason AS sg_reason, "
+                 "sg.source AS sg_source, sg.upper_avg AS sg_upper_avg, sg.upper_sales AS sg_upper_sales, sg.lower_avg AS sg_lower_avg, "
+                 "sg.lower_sales AS sg_lower_sales, sg.grouped AS sg_grouped")
+    return cols, joins, True
+
+
+def _sign_row(item):
+    """Take the sg_* columns off a collection row; the stored plus/minus result, or None."""
+    row = {k[3:]: item.pop(k, None) for k in ("sg_sign", "sg_price", "sg_status", "sg_reason", "sg_source", "sg_upper_avg", "sg_upper_sales",
+                                              "sg_lower_avg", "sg_lower_sales", "sg_grouped")}
+    return row if row.get("sign") else None
+
+
+def value_item(item, honest):
+    """Set current_price, price_condition, price_status and price_sales_30d on a collection row.
+    price_status: ok / low (shown, "Low data") / none (no sale in 30 days) / unchecked (not looked up yet);
+    None before migration 001 (old behaviour). current_price None = no honest price."""
+    legacy = item.pop("legacy_price", None)
+    own_price, own_status, own_sales = (item.pop(k, None) for k in ("own_price", "own_status", "own_sales"))
+    nm_price, nm_status, nm_sales = (item.pop(k, None) for k in ("nm_price", "nm_status", "nm_sales"))
+    sign_row = _sign_row(item)
+    tcg = item.pop("tcg_market", None)   # TCGplayer Market: one price per printing, no per-condition prices
+    own_cond = item.get("card_condition") or "NEAR_MINT"
+    item["price_source"] = "PokeTrace"
+    if tcg is not None and own_cond == "NEAR_MINT":
+        # Near Mint cards: TCGplayer Market is the price
+        item.update(current_price=float(tcg), price_condition="NEAR_MINT", price_status=None, price_sales_30d=None,
+                    price_source="TCGplayer Market")
+    elif honest and own_price is not None:
+        item.update(current_price=float(own_price), price_condition=own_cond,
+                    price_status=own_status, price_sales_30d=own_sales)
+    elif tcg is not None:
+        # Another condition with no honest price of its own: TCGplayer Market, marked "market (NM)" by the page
+        item.update(current_price=float(tcg), price_condition="NEAR_MINT", price_status=None, price_sales_30d=None,
+                    price_source="TCGplayer Market")
+    elif not honest:
+        item.update(current_price=float(legacy) if legacy is not None else None, price_condition="NEAR_MINT",
+                    price_status=None, price_sales_30d=None)
+    elif nm_price is not None:
+        item.update(current_price=float(nm_price), price_condition="NEAR_MINT", price_status=nm_status,
+                    price_sales_30d=nm_sales)
+    else:
+        item.update(current_price=None, price_condition=None,
+                    price_status="none" if (own_status or nm_status) else "unchecked", price_sales_30d=None)
+    sign = item.get("condition_sign")
+    if sign and own_cond == "LIGHTLY_PLAYED":
+        # A hand-picked plus/minus: its own price when the 5 AM job made one, else the plain Lightly played price AND a plain-words reason
+        res = price_rules.sign_from_row(sign_row)
+        if res and res["status"] in ("ok", "low", "between") and res["price"] is not None:
+            item.update(current_price=res["price"], price_condition="LIGHTLY_PLAYED", price_status=res["status"] if res["status"] in ("ok", "low") else None,
+                        price_sales_30d=None, price_source="PokeTrace")
+            item["price_note"] = price_rules.sign_note(res)
+        else:
+            # No price of its own: say what the page REALLY shows (plain Lightly played, the Near mint / TCGplayer Market price, or nothing)
+            if item["current_price"] is None:
+                showing = "none"
+            elif item.get("price_source") == "TCGplayer Market":
+                showing = "market"
+            elif item.get("price_condition") == "LIGHTLY_PLAYED":
+                showing = "plain"
+            else:
+                showing = "nm"
+            if res:
+                item["price_note"] = price_rules.sign_note(res, showing)
+            else:
+                shown = {"plain": "the plain Lightly played price is shown.", "nm": "the Near mint price is shown, because plain Lightly played has no recent sales.",
+                         "market": "the TCGplayer Market price (Near mint) is shown, because plain Lightly played has no recent sales.",
+                         "none": "no price is shown, because plain Lightly played has no recent sales."}[showing]
+                item["price_note"] = "The plus or minus price is worked out by the 5 AM check. Until then " + shown
+    return item
+
+
 def parse_paid(raw):
     """Read a price paid sent by the browser. Returns (value, error); value None = left blank."""
     if raw is None or (isinstance(raw, str) and raw.strip() == ""):
         return None, None
+    if isinstance(raw, str):
+        raw = read_money_text(raw)          # 1,250 and 12,5 read by the same rule as everywhere (None = not a number)
     try:
         paid = round(float(raw), 2)
     except (TypeError, ValueError):
@@ -454,10 +734,91 @@ def parse_paid(raw):
     return paid, None
 
 
+import re as _re
+
+_GROUPED = _re.compile(r"\d{1,3}(,\d{3})+(\.\d+)?")
+_DECIMAL_COMMA = _re.compile(r"\d+,\d{1,2}")
+_PLAIN = _re.compile(r"\d+(\.\d+)?|\.\d+")
+
+
+def read_money_text(text):
+    """The ONE rule for money typed by a person (the page uses the same; tests/fixtures/money_cases.json holds the cases for both).
+    Commas that split proper groups of three are thousands separators; ONE comma and one or two digits with no dot is the decimal sign;
+    anything else with a comma is refused, never guessed. Returns the plain number text, or None when it is not a number."""
+    t = _re.sub(r"[$\s]", "", str(text))
+    if "," not in t:
+        clean = t
+    elif _GROUPED.fullmatch(t):
+        clean = t.replace(",", "")
+    elif _DECIMAL_COMMA.fullmatch(t):
+        clean = t.replace(",", ".")
+    else:
+        return None
+    return clean if _PLAIN.fullmatch(clean) else None
+
+
+def parse_sale_price(raw):
+    """Read a sale price typed by a person. Returns (value, error). Blank is NOT $0: the person must say what it sold for (0 is fine for a gift)."""
+    if raw is None or isinstance(raw, bool) or (isinstance(raw, str) and raw.strip() == ""):
+        return None, "Enter the price you sold it for (0 if you gave it away)"
+    if isinstance(raw, str):
+        raw = read_money_text(raw)
+        if raw is None:
+            return None, "Sale price must be a number"
+    try:
+        value = round(float(raw), 2)
+    except (TypeError, ValueError):
+        return None, "Sale price must be a number"
+    if value != value or value < 0 or value > 1_000_000:    # value != value catches NaN
+        return None, "Sale price must be between $0 and $1,000,000"
+    return value, None
+
+
+def read_sign(data, condition):
+    """(sign, error) from a request body: "sign" is "+" or "-" (or missing/null = plain). Only Lightly played can have one."""
+    sign = data.get("sign")
+    if sign in (None, ""):
+        return None, None
+    if sign not in price_rules.SIGNS:
+        return None, "The sign must be plus or minus."
+    if condition != "LIGHTLY_PLAYED":
+        return None, "Only Lightly played can be plus or minus."
+    return sign, None
+
+
+def tcg_market_of(cursor, poketrace_id):
+    """TCGplayer Market of a card from our own tables (what a Near mint copy is valued at), or None. Never a request to anyone.
+    Uses its own dictionary cursor, so the caller's cursor (and its unread rows) is left alone."""
+    try:
+        own = cursor._connection.cursor(dictionary=True)
+        try:
+            return tcg_prices.market_for_card(own, poketrace_id)
+        finally:
+            own.close()
+    except Exception:
+        return None
+
+
+def price_sign_from_cache(cursor, product_ids):
+    """Make the plus/minus price of these saved cards right away from the 6-hour price cache (no PokeTrace call). Best effort: when the cache is
+    empty the 5 AM check does it. Needs the sign table."""
+    from datetime import datetime, timezone
+    try:
+        cursor.execute(f"SELECT id, poketrace_id FROM products WHERE id IN ({','.join(['%s'] * len(product_ids))})", tuple(product_ids))
+        for row in cursor.fetchall():
+            pid, ptid = (row["id"], row["poketrace_id"]) if isinstance(row, dict) else (row[0], row[1])
+            hit = read_price_cache(ptid) if ptid else None
+            if hit and hit.get("counts_available"):
+                price_rules.store_sign_rows(cursor, pid, price_rules.SIGNS, hit["conditions"], datetime.now(timezone.utc).date(),
+                                            nm_market=tcg_market_of(cursor, ptid))
+    except Exception:
+        app.logger.warning("could not price plus/minus from the cache")
+
+
 @app.route("/add-to-collection/<int:product_id>", methods=["POST"])
 @login_required
 def add_to_collection(product_id):
-    data = request.get_json() or {}
+    data = json_input.body()
     try:
         quantity = int(data.get("quantity", 1))
     except (TypeError, ValueError):
@@ -475,9 +836,16 @@ def add_to_collection(product_id):
     valid = {"NEAR_MINT", "LIGHTLY_PLAYED", "MODERATELY_PLAYED", "HEAVILY_PLAYED", "DAMAGED"}
     if card_condition not in valid:
         card_condition = "NEAR_MINT"
+    sign, sign_error = read_sign(data, card_condition)
+    if sign_error:
+        return {"success": False, "error": sign_error}, 400
     try:
         conn = mysql.connector.connect(**db_config)
         cursor = conn.cursor()
+        if sign and not signs_supported(cursor):
+            cursor.close()
+            conn.close()
+            return {"success": False, "error": "Plus and minus are not available yet."}, 400
         # Only your own saved cards (every save goes through /save-card-poketrace under your account)
         cursor.execute("SELECT id FROM products WHERE id = %s AND user_id = %s", (product_id, current_user.id))
         if cursor.fetchone() is None:
@@ -486,10 +854,18 @@ def add_to_collection(product_id):
             return {"success": False, "error": "Card not found"}, 404
         if price_paid is None and not paid_nullable(cursor):
             price_paid = 0  # column can't hold "unknown" yet; 0 is read back as unknown
-        cursor.execute(
-            "INSERT INTO collection (user_id, product_id, quantity, price_paid, priority, card_condition) VALUES (%s, %s, %s, %s, %s, %s)",
-            (current_user.id, product_id, quantity, price_paid, priority, card_condition)
-        )
+        if signs_supported(cursor):
+            cursor.execute(
+                "INSERT INTO collection (user_id, product_id, quantity, price_paid, priority, card_condition, condition_sign) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (current_user.id, product_id, quantity, price_paid, priority, card_condition, sign)
+            )
+        else:
+            cursor.execute(
+                "INSERT INTO collection (user_id, product_id, quantity, price_paid, priority, card_condition) VALUES (%s, %s, %s, %s, %s, %s)",
+                (current_user.id, product_id, quantity, price_paid, priority, card_condition)
+            )
+        if sign:
+            price_sign_from_cache(cursor, [product_id])
         if from_watchlist:
             cursor.execute("UPDATE products SET on_watchlist = 0 WHERE id = %s AND user_id = %s",
                            (product_id, current_user.id))
@@ -508,13 +884,16 @@ def remove_from_collection(collection_id):
         cursor = conn.cursor()
 
         cursor.execute("DELETE FROM collection WHERE id = %s AND user_id = %s", (collection_id, current_user.id))
+        removed = cursor.rowcount
         conn.commit()
         cursor.close()
         conn.close()
 
+        if not removed:        # not there (already removed in another tab, or not yours): say so, the page just refreshes
+            return {"success": False, "error": "That card is not in your collection any more."}, 404
         return {"success": True}
     except Exception:
-        return {"success": False, "error": server_error("remove_from_collection")}
+        return {"success": False, "error": server_error("remove_from_collection")}, 500
 
 
 @app.route("/update-price-paid/<int:collection_id>", methods=["POST"])
@@ -522,7 +901,7 @@ def remove_from_collection(collection_id):
 @limiter.limit("60 per minute")
 def update_price_paid(collection_id):
     """Set (or clear) what the user paid for one collection item. Body: {"price_paid": 12.5 | null}."""
-    data = request.get_json(silent=True) or {}
+    data = json_input.body()
     price_paid, error = parse_paid(data.get("price_paid"))
     if error:
         return {"success": False, "error": error}, 400
@@ -548,6 +927,66 @@ def update_price_paid(collection_id):
         return {"success": False, "error": server_error("update_price_paid")}
 
 
+@app.route("/bulk-update-collection", methods=["POST"])
+@login_required
+@limiter.limit("20 per minute")
+def bulk_update_collection():
+    """Change the price paid and/or the condition of several collection items at once.
+    Body: {"ids": [collection ids], "price_paid": 12.5 | null (optional), "condition": "LIGHTLY_PLAYED" (optional)}.
+    Only the caller's own items are touched; ids that aren't theirs are simply not counted."""
+    data = json_input.body()
+    ids = data.get("ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 200 or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        return {"success": False, "error": "Pick between 1 and 200 cards"}, 400
+    ids = sorted(set(ids))
+    sets, args = [], []
+    if "condition" in data:
+        if data["condition"] not in CONDITION_KEYS:
+            return {"success": False, "error": "Unknown condition"}, 400
+        sets.append("card_condition = %s")
+        args.append(data["condition"])
+    sign, sign_error = read_sign(data, data.get("condition")) if "condition" in data else (None, None)
+    if sign_error:
+        return {"success": False, "error": sign_error}, 400
+    if "sign" in data and "condition" not in data and data["sign"] not in (None, ""):
+        return {"success": False, "error": "Pick Lightly played to give it a plus or minus."}, 400
+    price_paid = None
+    if "price_paid" in data:
+        price_paid, error = parse_paid(data["price_paid"])
+        if error:
+            return {"success": False, "error": error}, 400
+    if not sets and "price_paid" not in data:
+        return {"success": False, "error": "Nothing to change"}, 400
+    try:
+        conn = mysql.connector.connect(**db_config)
+        cursor = conn.cursor()
+        if "price_paid" in data:
+            if price_paid is None and not paid_nullable(cursor):
+                price_paid = 0                      # before migration 004 "unknown" is stored as 0
+            sets.append("price_paid = %s")
+            args.append(price_paid)
+        marks = ",".join(["%s"] * len(ids))
+        if sign and not signs_supported(cursor):
+            cursor.close()
+            conn.close()
+            return {"success": False, "error": "Plus and minus are not available yet."}, 400
+        if "condition" in data and signs_supported(cursor):
+            sets.append("condition_sign = %s")           # the sign always follows the condition chosen here: plain LP, or anything else, clears it
+            args.append(sign)
+        cursor.execute(f"UPDATE collection SET {', '.join(sets)} WHERE user_id = %s AND id IN ({marks})",
+                       (*args, current_user.id, *ids))
+        updated = cursor.rowcount
+        if sign:
+            cursor.execute(f"SELECT DISTINCT product_id FROM collection WHERE user_id = %s AND id IN ({marks})", (current_user.id, *ids))
+            price_sign_from_cache(cursor, [r[0] for r in cursor.fetchall()])
+        conn.commit()
+        cursor.close()
+        conn.close()
+        return {"success": True, "updated": updated}
+    except Exception:
+        return {"success": False, "error": server_error("bulk_update_collection")}, 500
+
+
 @app.route("/collection")
 @login_required
 def get_collection():
@@ -555,7 +994,8 @@ def get_collection():
         conn = mysql.connector.connect(**db_config)
         cursor = conn.cursor(dictionary=True)
 
-        cursor.execute("""
+        value_cols, value_joins, honest = value_sql(cursor, "p.id", "c.card_condition")
+        cursor.execute(f"""
             SELECT
                 c.id AS collection_id,
                 c.quantity,
@@ -564,14 +1004,14 @@ def get_collection():
                 c.card_condition,
                 c.date_added,
                 p.id AS product_id,
+                p.poketrace_id,
                 p.name,
                 p.set_name,
                 p.image_url,
-                (SELECT price FROM price_history 
-                 WHERE product_id = p.id 
-                 ORDER BY recorded_at DESC LIMIT 1) AS current_price
+                {value_cols}
             FROM collection c
             JOIN products p ON c.product_id = p.id
+            {value_joins}
             WHERE c.user_id = %s
             ORDER BY c.date_added DESC
         """, (current_user.id,))
@@ -581,25 +1021,35 @@ def get_collection():
         nullable = paid_nullable(cursor)
         total_paid = 0
         total_value = 0
-        priced_value = 0  # value of only the cards with a known price paid, so P&L compares like with like
-        unpriced = 0
+        pnl_value = 0     # P&L compares like with like: only cards with BOTH a known price paid and a price now
+        pnl_paid = 0
+        unpriced = 0      # no known price paid
+        no_price = 0      # no honest price now (no sale in 30 days, or not checked yet)
 
         for item in items:
+            value_item(item, honest)  # its own condition's price, Near Mint fallback, or none
             qty = item["quantity"] or 1
             paid = known_paid(item["price_paid"], nullable)
-            current = float(item["current_price"] or 0)
+            current = item["current_price"]
             item["price_paid"] = paid
+            item["total_paid"] = paid * qty if paid is not None else None
+            if paid is None:
+                unpriced += 1
+            else:
+                total_paid += paid * qty
+            if current is None:
+                item["total_value"] = None
+                item["profit_loss"] = None
+                no_price += 1
+                continue
             item["total_value"] = current * qty
             total_value += current * qty
             if paid is None:
-                item["total_paid"] = None
                 item["profit_loss"] = None
-                unpriced += 1
             else:
-                item["total_paid"] = paid * qty
                 item["profit_loss"] = (current - paid) * qty
-                total_paid += paid * qty
-                priced_value += current * qty
+                pnl_paid += paid * qty
+                pnl_value += current * qty
 
         cursor.close()
         conn.close()
@@ -609,8 +1059,9 @@ def get_collection():
             "stats": {
                 "total_paid": round(total_paid, 2),
                 "total_value": round(total_value, 2),
-                "unrealized_pnl": round(priced_value - total_paid, 2),
+                "unrealized_pnl": round(pnl_value - pnl_paid, 2),
                 "unpriced_count": unpriced,
+                "no_price_count": no_price,
                 "zero_means_unknown": not nullable,  # before migration 004 a $0 can't be stored as "really $0"
             }
         }
@@ -621,35 +1072,57 @@ def get_collection():
 @app.route("/mark-sold/<int:collection_id>", methods=["POST"])
 @login_required
 def mark_sold(collection_id):
-    data = request.get_json() or {}
-    sale_price = data.get("sale_price", 0)
-    platform = data.get("platform", "")
-    notes = data.get("notes", "")
+    """Sell N copies from a stack (N defaults to 1): each sold copy is its own row in `sold` at the price per card, the rest stays in the collection with its price
+    paid. One transaction with the collection row locked, so two clicks (or two tabs) can never sell the same copy twice."""
+    data = json_input.body()
+    sale_price, error = parse_sale_price(data.get("sale_price"))
+    if error:
+        return {"success": False, "error": error}, 400
+    raw_qty = data.get("quantity", 1)
+    if isinstance(raw_qty, bool) or not (isinstance(raw_qty, int) or (isinstance(raw_qty, str) and raw_qty.strip().isdigit())):
+        return {"success": False, "error": "How many you sold must be a whole number"}, 400
+    sell_qty = int(raw_qty)
+    platform = str(data.get("platform") or "")[:100]
+    notes = str(data.get("notes") or "")[:2000]
 
+    conn = None
     try:
         conn = mysql.connector.connect(**db_config)
         cursor = conn.cursor(dictionary=True)
 
-        cursor.execute("SELECT product_id, quantity, price_paid FROM collection WHERE id = %s AND user_id = %s", (collection_id, current_user.id))
+        cursor.execute("SELECT product_id, quantity, price_paid FROM collection WHERE id = %s AND user_id = %s FOR UPDATE", (collection_id, current_user.id))
         item = cursor.fetchone()
 
         if not item:
-            return {"success": False, "error": "Collection item not found"}
+            conn.rollback()
+            return {"success": False, "error": "That card is not in your collection any more. Refresh the page."}, 404
+        have = int(item["quantity"] or 1)
+        if not 1 <= sell_qty <= have:
+            conn.rollback()
+            return {"success": False, "error": f"You have {have} of these. Enter a number from 1 to {have}."}, 400
 
-        cursor.execute(
-            "INSERT INTO sold (user_id, product_id, sale_price, platform, notes) VALUES (%s, %s, %s, %s, %s)",
-            (current_user.id, item["product_id"], sale_price, platform, notes)
-        )
-
-        cursor.execute("DELETE FROM collection WHERE id = %s AND user_id = %s", (collection_id, current_user.id))
+        for _ in range(sell_qty):
+            cursor.execute(
+                "INSERT INTO sold (user_id, product_id, sale_price, platform, notes) VALUES (%s, %s, %s, %s, %s)",
+                (current_user.id, item["product_id"], sale_price, platform, notes)
+            )
+        if sell_qty == have:
+            cursor.execute("DELETE FROM collection WHERE id = %s AND user_id = %s", (collection_id, current_user.id))
+        else:
+            cursor.execute("UPDATE collection SET quantity = quantity - %s WHERE id = %s AND user_id = %s", (sell_qty, collection_id, current_user.id))
 
         conn.commit()
-        cursor.close()
-        conn.close()
-
-        return {"success": True}
+        return {"success": True, "sold": sell_qty, "left": have - sell_qty}
     except Exception:
-        return {"success": False, "error": server_error("mark_sold")}
+        if conn is not None:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+        return {"success": False, "error": server_error("mark_sold")}, 500
+    finally:
+        if conn is not None:
+            conn.close()
 
 
 @app.route("/sold")
@@ -666,6 +1139,8 @@ def get_sold():
                 s.platform,
                 s.notes,
                 s.sold_at,
+                p.id AS product_id,
+                p.poketrace_id,
                 p.name,
                 p.set_name,
                 p.image_url
@@ -700,14 +1175,15 @@ def portfolio():
         conn = mysql.connector.connect(**db_config)
         cursor = conn.cursor(dictionary=True)
 
-        cursor.execute("""
-            SELECT 
+        value_cols, value_joins, honest = value_sql(cursor, "c.product_id", "c.card_condition")
+        cursor.execute(f"""
+            SELECT
                 c.quantity,
                 c.price_paid,
-                (SELECT price FROM price_history 
-                 WHERE product_id = c.product_id 
-                 ORDER BY recorded_at DESC LIMIT 1) AS current_price
+                c.card_condition,
+                {value_cols}
             FROM collection c
+            {value_joins}
             WHERE c.user_id = %s
         """, (current_user.id,))
         collection_items = cursor.fetchall()
@@ -715,20 +1191,28 @@ def portfolio():
         nullable = paid_nullable(cursor)
         total_paid = 0
         total_value = 0
-        priced_value = 0
+        pnl_value = 0
+        pnl_paid = 0
         unpriced = 0
+        no_price = 0
         for item in collection_items:
+            value_item(item, honest)  # its own condition's price, Near Mint fallback, or none
             qty = item["quantity"] or 1
             paid = known_paid(item["price_paid"], nullable)
-            current = float(item["current_price"] or 0)
-            total_value += current * qty
+            current = item["current_price"]
             if paid is None:
                 unpriced += 1  # unknown cost: in the binder's worth, not in P&L
             else:
                 total_paid += paid * qty
-                priced_value += current * qty
+            if current is None:
+                no_price += 1  # no honest price now: not in the worth or the P&L
+                continue
+            total_value += current * qty
+            if paid is not None:
+                pnl_paid += paid * qty
+                pnl_value += current * qty
 
-        unrealized_pnl = priced_value - total_paid
+        unrealized_pnl = pnl_value - pnl_paid
 
         cursor.execute("""
             SELECT 
@@ -745,7 +1229,7 @@ def portfolio():
         realized_pnl = 0
 
         cursor.execute("""
-            SELECT p.name, p.set_name, p.image_url,
+            SELECT p.id AS product_id, p.poketrace_id, p.name, p.set_name, p.image_url,
                    (SELECT price FROM price_history 
                     WHERE product_id = p.id 
                     ORDER BY recorded_at DESC LIMIT 1) AS current_price,
@@ -771,6 +1255,8 @@ def portfolio():
                     best_pct = pct
                     biggest_gainer = {
                         "name": item["name"],
+                        "poketrace_id": item["poketrace_id"],
+                        "product_id": item["product_id"],
                         "set_name": item["set_name"],
                         "image_url": item["image_url"],
                         "change_pct": round(pct, 2),
@@ -780,6 +1266,8 @@ def portfolio():
                     worst_pct = pct
                     biggest_loser = {
                         "name": item["name"],
+                        "poketrace_id": item["poketrace_id"],
+                        "product_id": item["product_id"],
                         "set_name": item["set_name"],
                         "image_url": item["image_url"],
                         "change_pct": round(pct, 2),
@@ -797,6 +1285,7 @@ def portfolio():
             "realized_pnl": round(realized_pnl, 2),
             "total_pnl": round(unrealized_pnl + realized_pnl, 2),
             "unpriced_count": unpriced,
+            "no_price_count": no_price,
             "biggest_gainer": biggest_gainer,
             "biggest_loser": biggest_loser
         }
@@ -804,8 +1293,27 @@ def portfolio():
         return {"error": server_error("portfolio")}
 
 
-SCAN_FORMATS = {"JPEG", "MPO", "PNG", "WEBP"}  # MPO = the JPEG variant some phones save
 SCAN_MAX_PIXELS = 50_000_000                   # ~50 megapixels; bigger is a "decompression bomb" risk
+
+
+def scan_lookup(ids):
+    """Cards from market_cards by id, in the same shape as search results (for the scanner's image match)."""
+    ids = [i for i in ids if valid_poketrace_id(i)][:50]
+    if not ids:
+        return []
+    conn = mysql.connector.connect(**db_config)
+    try:
+        cursor = conn.cursor(dictionary=True)
+        cursor.execute("SELECT poketrace_id, name, set_name, set_slug, card_number, rarity, image_url, avg FROM market_cards "
+                       "WHERE poketrace_id IN (" + ", ".join(["%s"] * len(ids)) + ")", ids)
+        return [{"poketrace_id": r["poketrace_id"], "name": r["name"], "set_name": r["set_name"], "set_slug": r["set_slug"],
+                 "number": r["card_number"], "rarity": r["rarity"], "image": r["image_url"],
+                 "display_price": float(r["avg"]) if r["avg"] is not None else None} for r in cursor.fetchall()]
+    finally:
+        conn.close()
+
+
+scan_history.init_app(app, db_config)   # scan history: logs each scan, owner-only "Recent scans" (see scan_history.py)
 
 
 @app.route("/scan-card", methods=["POST"])
@@ -821,71 +1329,27 @@ def scan_card():
     file = request.files["image"]
 
     try:
-        # Image.open only reads the header, so check the type and size before decoding any pixels
+        # safe_image.open_photo reads only the header: it parses accepted formats only and checks the size before any pixels are decoded
         try:
-            image = Image.open(io.BytesIO(file.read()))
-        except Exception:
+            image = safe_image.open_photo(file.read(), SCAN_MAX_PIXELS)
+        except safe_image.BadPhoto as bad:
+            if bad.kind == "size":
+                return {"error": "That photo is too large. Please use a smaller one."}, 400
             return {"error": "Please upload a JPG, PNG or WebP photo"}, 400
-        if image.format not in SCAN_FORMATS:
-            return {"error": "Please upload a JPG, PNG or WebP photo"}, 400
-        if image.width * image.height > SCAN_MAX_PIXELS:
-            return {"error": "That photo is too large. Please use a smaller one."}, 400
 
         if image.mode != "RGB":
             image = image.convert("RGB")
 
-        top_portion = image.crop((0, 0, image.width, image.height // 4))
-
-        gray = ImageOps.grayscale(top_portion)
-
-        contrast = ImageEnhance.Contrast(gray).enhance(2.0)
-        sharp = contrast.filter(ImageFilter.SHARPEN)
-
-        threshold = sharp.point(lambda p: 255 if p > 130 else 0)
-
-        text_normal = pytesseract.image_to_string(sharp, config="--psm 7")
-        text_threshold = pytesseract.image_to_string(threshold, config="--psm 7")
-        text_full = pytesseract.image_to_string(sharp, config="--psm 6")
-
-        all_text = text_normal + "\n" + text_threshold + "\n" + text_full
-
-        candidates = []
-        for line in all_text.split("\n"):
-            cleaned = re.sub(r"[^a-zA-Z\s]", "", line).strip()
-            if 3 <= len(cleaned) <= 25 and not cleaned.lower() in ["stage", "basic", "trainer", "energy", "pokemon", "hp"]:
-                words = cleaned.split()
-                if len(words) <= 4:
-                    candidates.append(cleaned)
-
-        card_name = None
-        for c in candidates:
-            if c[0].isupper():
-                card_name = c
-                break
-
-        if not card_name and candidates:
-            card_name = candidates[0]
-
-        if not card_name:
-            return {"error": "Could not read card name"}
-
-        url = "https://api.pokemontcg.io/v2/cards"
-        headers = {"X-Api-Key": POKEMON_TCG_API_KEY}
-        params = {"q": f'name:"{card_name}"', "pageSize": 5}
-
-        response = requests.get(url, headers=headers, params=params, timeout=10)
-        data = response.json()
-
-        if not data.get("data"):
-            first_word = card_name.split()[0]
-            params = {"q": f'name:{first_word}*', "pageSize": 5}
-            response = requests.get(url, headers=headers, params=params, timeout=10)
-            data = response.json()
-
-        return {
-            "detected_name": card_name,
-            "matches": data.get("data", [])
-        }
+        # The reading rules (normal card or graded slab label) live in scanner_ocr.py. It searches our own
+        # PokeTrace data (the pokemontcg.io service this used to call is gone) through search_cards.
+        # (the third argument lets it read real card names from market_cards to recognise a name in a busy photo)
+        try:
+            return scanner_ocr.scan_image(image, search_cards, lambda: mysql.connector.connect(**db_config), scan_lookup)
+        except pytesseract.TesseractNotFoundError:
+            app.logger.error("scan_card: the tesseract program was not found")
+            return {"error": "Photo reading is not available right now. Please search by name instead."}
+        except pytesseract.TesseractError:
+            return {"error": "I couldn't read that photo. Try a brighter, flatter one, or search by name instead."}
     except Exception:
         return {"error": server_error("scan_card")}
 
@@ -909,14 +1373,39 @@ def valid_poketrace_id(poketrace_id):
     return bool(POKETRACE_ID.fullmatch(poketrace_id or ""))
 
 
+PT_PAUSED = 429                 # what poketrace_get answers (without calling PokeTrace) when today's requests are being kept in reserve
+PAUSED_MESSAGE = "Live prices are resting for today. Please try again tomorrow."
+ANON_DAILY_PT = 3000            # per address and day, for logged-out visitors (an address can be a whole venue; the reserves are the real protection)
+MEMBER_DAILY_PT = 3000
+
+
+def pt_spending_paused():
+    """True when a live PokeTrace call should not be made now (see pt_budget.py). Only inside a web request; jobs are never blocked here."""
+    try:
+        if not has_request_context():
+            return False
+        return pt_budget.blocked(bool(current_user.is_authenticated))
+    except Exception:
+        return False
+
+
+def pt_daily_cap():
+    """The daily cap for the routes that can spend PokeTrace requests: 3000 per ACCOUNT when logged in, 3000 per address for visitors."""
+    return f"{MEMBER_DAILY_PT if current_user.is_authenticated else ANON_DAILY_PT} per day"
+
+
 def poketrace_get(path, params=None, timeout=15):
     """GET https://api.poketrace.com/v1{path}. Returns (status_code, json or None)."""
     key = (path, tuple(sorted((params or {}).items())))
     hit = PT_CACHE.get(key)
     if hit and hit[0] > time.time():
         return 200, hit[1]
+    if pt_spending_paused():
+        return PT_PAUSED, None
     r = requests.get(f"https://api.poketrace.com/v1{path}",
                      headers={"X-API-Key": os.getenv("POKETRACE_API_KEY")}, params=params, timeout=timeout)
+    pt_alert.note(r)
+    pt_budget.record(r)
     remaining = r.headers.get("x-ratelimit-remaining")
     if remaining and remaining.isdigit():
         PT_REMAINING["value"] = int(remaining)  # what PokeTrace says is left today (see card_prices)
@@ -1058,13 +1547,18 @@ def local_number_search(number, words):
 
 
 @app.route("/poketrace-search/<path:query>")  # path: card numbers contain "/" (96/95)
-@limiter.limit("60 per minute;1000 per day")
+@limiter.limit("60 per minute")
+@shared_limiter.limit(lambda: pt_daily_cap(), key_func=visitor_key, scope="pt-spend")
 def poketrace_search(query):
     """Search cards: name words, set words, card number, optional "ex". Query: ?cursor=<from next_cursor>."""
+    return search_cards(query, (request.args.get("cursor") or "")[:200] or None)
+
+
+def search_cards(query, cursor=None):
+    """The search itself (also used by the scanner). Returns what a route returns: a dict, or (dict, status)."""
     if not os.getenv("POKETRACE_API_KEY"):
         return {"error": "PokeTrace API key not configured"}, 500
     query = query.strip()[:100]
-    cursor = (request.args.get("cursor") or "")[:200] or None
     words, number, wants_ex = parse_search(query)
     try:
         if not words and number:
@@ -1082,6 +1576,8 @@ def poketrace_search(query):
             if cursor and len(searches) == 1:
                 params["cursor"] = cursor
             status, body = poketrace_get("/cards", params, timeout=10)
+            if status == PT_PAUSED:
+                return {"error": PAUSED_MESSAGE}, 503
             if status != 200 or not body:
                 return {"error": f"PokeTrace returned {status}"}, 502
             cards += body.get("data", []) or []
@@ -1117,7 +1613,8 @@ def poketrace_search(query):
 
 
 @app.route("/public-card/<path:poketrace_id>")
-@limiter.limit("30 per minute;600 per day")
+@limiter.limit("30 per minute")
+@shared_limiter.limit(lambda: pt_daily_cap(), key_func=visitor_key, scope="pt-spend")
 def public_card(poketrace_id):
     """View any card's price + history straight from PokeTrace. No login needed.
     Logged-out visitors get only the last 30 days of history."""
@@ -1131,6 +1628,8 @@ def public_card(poketrace_id):
         from datetime import datetime, timedelta
 
         status, detail = poketrace_get(f"/cards/{poketrace_id}", timeout=10)
+        if status == PT_PAUSED:
+            return {"error": PAUSED_MESSAGE}, 503
         if status != 200:
             return {"error": f"PokeTrace returned {status}"}, 500
         card = detail.get("data")
@@ -1176,12 +1675,35 @@ def public_card(poketrace_id):
         return {"error": server_error("public_card")}, 500
 
 
-@app.route("/save-card-poketrace/<path:poketrace_id>")
+def save_condition_rows(cursor, product_id, poketrace_id, card, nm_history):
+    """Store this saved card's honest condition prices (migration 001), with 0 extra PokeTrace requests:
+    all 5 conditions if the card page fetched them in the last 6 hours, otherwise Near Mint from the
+    history the save just fetched (nm_history None = that request failed: store nothing)."""
+    if not table_exists(cursor, "product_condition_prices"):
+        return 0
+    cached = read_price_cache(poketrace_id)
+    if cached and cached.get("counts_available"):
+        return store_condition_rows(cursor, product_id, cached["conditions"], CONDITION_KEYS)
+    if nm_history is None:
+        return 0
+    from datetime import datetime, timezone
+    summary = condition_summary(card, {"NEAR_MINT": nm_history}, datetime.now(timezone.utc).date())
+    return store_condition_rows(cursor, product_id, summary, ["NEAR_MINT"])
+
+
+@app.route("/save-card-poketrace/<path:poketrace_id>", methods=["GET", "POST"])
 @login_required
 def save_card_poketrace(poketrace_id):
-    """Save a card using its PokeTrace ID. Pulls card detail + full price history."""
+    """Save a card using its PokeTrace ID. Pulls card detail + full price history.
+    It changes data, so the pages call it with POST. GET still works ONLY for a page that was already open before this change (it sends Sec-Fetch-Site:
+    same-origin or same-site); a link clicked on another site arrives as cross-site (or with no such header at all) and is refused, so nobody can be tricked
+    into saving a card by a link."""
+    if request.method == "GET" and request.headers.get("Sec-Fetch-Site") not in ("same-origin", "same-site"):
+        return {"error": "Save cards from the site itself."}, 405
     if not valid_poketrace_id(poketrace_id):
         return {"error": "Card not found"}, 404
+    if pt_spending_paused():
+        return {"error": PAUSED_MESSAGE}, 503
     # ?watchlist=0 means track the card but keep it off the watchlist (used by trades)
     on_watchlist = 0 if request.args.get("watchlist") == "0" else 1
     POKETRACE_API_KEY = os.getenv("POKETRACE_API_KEY")
@@ -1195,6 +1717,8 @@ def save_card_poketrace(poketrace_id):
         # 1. Fetch card detail
         detail_url = f"https://api.poketrace.com/v1/cards/{poketrace_id}"
         r = requests.get(detail_url, headers=headers, timeout=10)
+        pt_alert.note(r)
+        pt_budget.record(r)
         if r.status_code != 200:
             return {"error": f"PokeTrace card lookup returned {r.status_code}"}, 500
         
@@ -1230,9 +1754,13 @@ def save_card_poketrace(poketrace_id):
         # 2. Fetch FULL price history (period=all, limit=365)
         hist_url = f"https://api.poketrace.com/v1/cards/{poketrace_id}/prices/NEAR_MINT/history"
         h = requests.get(hist_url, headers=headers, params={"period": "all", "limit": 365}, timeout=15)
+        pt_alert.note(h)
+        pt_budget.record(h)
         history_points = []
+        nm_history = None  # None = the history request failed (not the same as "no sales")
         if h.status_code == 200:
             history_points = h.json().get("data", []) or []
+            nm_history = history_points
             print(f"[POKETRACE SAVE] {name}: fetched {len(history_points)} history points")
         else:
             print(f"[POKETRACE SAVE] {name}: history fetch returned {h.status_code}")
@@ -1263,6 +1791,7 @@ def save_card_poketrace(poketrace_id):
                     "INSERT INTO price_history (product_id, price) VALUES (%s, %s)",
                     (product_id, current_price)
                 )
+            save_condition_rows(cursor, product_id, poketrace_id, card, nm_history)
             conn.commit()
             cursor.close()
             conn.close()
@@ -1294,6 +1823,7 @@ def save_card_poketrace(poketrace_id):
                 (product_id, current_price)
             )
         
+        save_condition_rows(cursor, product_id, poketrace_id, card, nm_history)
         conn.commit()
         cursor.close()
         conn.close()
@@ -1316,6 +1846,7 @@ def save_card_poketrace(poketrace_id):
 
 # Open signup (no invite code since 2026-10-24). Bots are slowed by the per-IP limit below and
 # caught by a honeypot: a "website" field that people never see, so only a bot fills it in.
+USERNAME_OK = re.compile(r"[A-Za-z0-9._-]+")
 USERNAME_MAX = 30
 PASSWORD_MAX_BYTES = 72  # bcrypt only uses the first 72 bytes, and bcrypt 5 refuses anything longer
 
@@ -1324,17 +1855,31 @@ def password_too_long(password):
     return len(password.encode("utf-8")) > PASSWORD_MAX_BYTES
 
 
+def new_password_problem(password, username=None, email=None):
+    """The password rules for a NEW password (signup, change password, reset). -> an error message, or None when it is fine.
+    username / email: the account it is for, so a password equal to either is refused. Logging in is never checked against these."""
+    if len(password) < 8:
+        return "Password must be at least 8 characters"
+    if password_too_long(password):
+        return "Password is too long (72 characters at most)"
+    return password_rules.problem(password, username, email)
+
+
+login_emails.init_app(app, db_config, limiter)   # confirm link routes (login_emails.py); nothing is sent until RESEND_API_KEY is set
+password_reset.init_app(app, db_config, shared_limiter, new_password_problem)   # "Forgot password?" by email (password_reset.py); off until RESEND_API_KEY is set
+
+
 @app.route("/signup", methods=["POST"])
-@limiter.limit("3 per hour")
+@shared_limiter.limit("3 per hour")
 def signup():
-    data = request.get_json() or {}
-    username = (data.get("username") or "").strip()
-    email = (data.get("email") or "").strip().lower()
-    password = data.get("password") or ""
+    data = json_input.body()
+    username = json_input.text(data, "username", strip=True)
+    email = json_input.text(data, "email", strip=True).lower()
+    password = json_input.text(data, "password")
 
     # Honeypot: a real person can't see or tab to this field. Answer like any failed signup, without
     # saying why, so a bot learns nothing; log it so we can see how often it happens.
-    if (data.get("website") or "").strip():
+    if json_input.text(data, "website", strip=True):
         app.logger.warning("signup honeypot filled")
         return {"error": "Signup failed. Please try again."}, 400
 
@@ -1343,12 +1888,17 @@ def signup():
         return {"error": "All fields are required"}, 400
     if len(username) < 3 or len(username) > USERNAME_MAX:
         return {"error": f"Username must be 3 to {USERNAME_MAX} characters"}, 400
+    if "@" in username:
+        # Login accepts a username or an email, so a new username may not look like an email address (older accounts that do keep working)
+        return {"error": "Usernames can't contain @. Your email address is for logging in too."}, 400
+    if not USERNAME_OK.fullmatch(username):
+        # New names only: nothing that can pass for another name (spaces, hidden characters, other alphabets). Older names keep working.
+        return {"error": "Usernames can use letters a to z, numbers, dots, dashes and underscores."}, 400
     if "@" not in email or "." not in email.split("@")[-1] or len(email) > 254:
         return {"error": "Enter a valid email address"}, 400
-    if len(password) < 8:
-        return {"error": "Password must be at least 8 characters"}, 400
-    if password_too_long(password):
-        return {"error": "Password is too long (72 characters at most)"}, 400
+    problem = new_password_problem(password, username, email)
+    if problem:
+        return {"error": problem}, 400
 
     conn = mysql.connector.connect(**db_config)
     cursor = conn.cursor(dictionary=True)
@@ -1376,6 +1926,8 @@ def signup():
         user = User(new_user_id, username, email)
         session.permanent = True  # 30-day login (see PERMANENT_SESSION_LIFETIME)
         login_user(user)
+        login_emails.after_login(app, new_user_id, email, signup=True)   # remembers this device silently (never raises)
+        login_emails.welcome(new_user_id, email)                        # the confirm email, in the background, only when a key is set
         return {"success": True, "user": {"id": new_user_id, "username": username, "email": email}}
     except Exception:
         conn.rollback()
@@ -1385,19 +1937,65 @@ def signup():
         conn.close()
 
 
-def login_username_key():
-    data = request.get_json(silent=True) or {}
-    return "login-user:" + str(data.get("username") or "").strip().lower()
+def find_login_row(cursor, ident):
+    """The account a login box entry means: an exact username wins; only when there is no such username is it tried as an email
+    (outside spaces and upper/lower case ignored). users.username and users.email are utf8mb4_0900_ai_ci and UNIQUE, so two accounts can never
+    share a name or an email in different case; an accent-insensitive database match is re-checked letter for letter on the email."""
+    cursor.execute("SELECT id, username, email, password_hash FROM users WHERE username = %s", (ident,))
+    row = cursor.fetchone()
+    if row:
+        return row
+    if "@" in ident:
+        wanted = ident.strip().lower()
+        cursor.execute("SELECT id, username, email, password_hash FROM users WHERE email = %s", (wanted,))
+        row = cursor.fetchone()
+        if row and (row["email"] or "").strip().lower() == wanted:
+            return row
+    return None
+
+
+_DUMMY_HASH = []
+
+
+def dummy_password_hash():
+    """A real bcrypt hash (same cost as real accounts) that no password matches: checked when the name or email is unknown, so an unknown
+    entry takes as long as a wrong password and nobody can tell which names or emails have accounts. Made once, on first use."""
+    if not _DUMMY_HASH:
+        _DUMMY_HASH.append(bcrypt.hashpw(secrets.token_bytes(24), bcrypt.gensalt()))
+    return _DUMMY_HASH[0]
+
+
+def login_account_key():
+    """Failed-login limit key: one per ACCOUNT, so trying the username and then the email does not give twice the guesses.
+    An entry that is no account keeps its own key. Worked out once per request."""
+    if "login_key" not in g:
+        data = json_input.body()
+        ident = json_input.text(data, "username", strip=True)
+        key = "login-user:" + ident.lower()
+        try:
+            conn = mysql.connector.connect(**db_config)
+            try:
+                cur = conn.cursor(dictionary=True)
+                row = find_login_row(cur, ident) if ident else None
+                cur.close()
+            finally:
+                conn.close()
+            if row:
+                key = f"login-acct:{row['id']}"
+        except Exception:
+            pass                                    # database trouble: fall back to the name itself (the old behaviour)
+        g.login_key = key
+    return g.login_key
 
 
 @app.route("/login", methods=["POST"])
-@limiter.limit("5 per minute")
+@shared_limiter.limit("5 per minute")
 # Per-username cap that only counts failed logins, so one account can't be guessed slowly from many IPs
-@limiter.limit("10 per 15 minutes", key_func=login_username_key, deduct_when=lambda r: r.status_code == 401)
+@shared_limiter.limit("10 per 15 minutes", key_func=login_account_key, deduct_when=lambda r: r.status_code == 401)
 def login():
-    data = request.get_json() or {}
-    username = (data.get("username") or "").strip()
-    password = data.get("password") or ""
+    data = json_input.body()
+    username = json_input.text(data, "username", strip=True)
+    password = json_input.text(data, "password")
 
     if not username or not password:
         return {"error": "Username and password required"}, 400
@@ -1408,23 +2006,113 @@ def login():
     conn = mysql.connector.connect(**db_config)
     cursor = conn.cursor(dictionary=True)
     try:
-        cursor.execute(
-            "SELECT id, username, email, password_hash FROM users WHERE username = %s",
-            (username,)
-        )
-        row = cursor.fetchone()
-        # Constant-ish behavior whether or not the user exists
-        if not row or not bcrypt.checkpw(password.encode("utf-8"), row["password_hash"].encode("utf-8")):
+        row = find_login_row(cursor, username)
+        # One bcrypt check in EVERY case (a made-up hash when there is no such account), so the answer, the status and the time
+        # are the same for a wrong name, a wrong email and a wrong password
+        stored = row["password_hash"].encode("utf-8") if row else dummy_password_hash()
+        matched = bcrypt.checkpw(password.encode("utf-8"), stored)
+        if not row or not matched:
             app.logger.warning("login failed")  # counted by agents/ops_report.py; no username logged
             return {"error": "Invalid username or password"}, 401
 
         user = User(row["id"], row["username"], row["email"])
         session.permanent = True  # 30-day login (see PERMANENT_SESSION_LIFETIME)
         login_user(user)
+        session["epoch"] = session_epoch.epoch_of(cursor, row["id"])  # a later password reset signs this login out
+        login_emails.after_login(app, row["id"], row["email"])        # remembers the device; a new one gets the "new login" email (never raises)
         return {"success": True, "user": {"id": row["id"], "username": row["username"], "email": row["email"]}}
     finally:
         cursor.close()
         conn.close()
+
+
+def password_try_key():
+    """Wrong-password tries inside Settings (change password, log out other devices) are counted per account, together."""
+    return f"settings-password:{current_user.get_id()}"
+
+
+def _checked_account(cursor, password):
+    """The logged-in account's row (password_hash, username, email) when `password` is its password, else None."""
+    cursor.execute("SELECT password_hash, username, email FROM users WHERE id = %s", (current_user.id,))
+    row = cursor.fetchone()
+    if not row or not password or password_too_long(password):
+        return None
+    if not bcrypt.checkpw(password.encode("utf-8"), row["password_hash"].encode("utf-8")):
+        return None
+    return row
+
+
+def cancel_reset_links(cursor, user_id):
+    """Unused "forgot password" links for this account stop working (called when the password changes or other devices are logged out), so a link
+    that was emailed earlier can't be used afterwards. Does nothing before the password_resets table exists."""
+    try:
+        cursor.execute("UPDATE password_resets SET used_at = NOW() WHERE user_id = %s AND used_at IS NULL", (user_id,))
+    except mysql.connector.Error:
+        pass
+
+
+@app.route("/change-password", methods=["POST"])
+@login_required
+@shared_limiter.limit("20 per hour")
+@shared_limiter.limit("5 per 15 minutes", key_func=password_try_key, deduct_when=lambda r: r.status_code == 403)
+def change_password():
+    """Settings -> change password. Needs the current password; the new one follows the signup rules (and is not a very common one).
+    Signs every OTHER device out (session epoch) and keeps this one, then sends "Your password was changed"."""
+    data = json_input.body()
+    current = json_input.text(data, "current_password")
+    new = json_input.text(data, "new_password")
+    conn = mysql.connector.connect(**db_config)
+    cursor = conn.cursor(dictionary=True)
+    try:
+        row = _checked_account(cursor, current)
+        if not row:
+            app.logger.warning("change-password: wrong password")
+            return {"error": "Your current password isn't right."}, 403
+        problem = new_password_problem(new, row["username"], row["email"])
+        if problem:
+            return {"error": problem}, 400
+        if new == current:
+            return {"error": "Choose a password you are not using now."}, 400
+        pw_hash = bcrypt.hashpw(new.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+        cursor.execute("UPDATE users SET password_hash = %s WHERE id = %s", (pw_hash, current_user.id))
+        cancel_reset_links(cursor, current_user.id)
+        session_epoch.bump(cursor, current_user.id)             # every other login stops working ...
+        session["epoch"] = session_epoch.epoch_of(cursor, current_user.id)   # ... this one is kept
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        return {"error": server_error("change_password")}, 500
+    finally:
+        cursor.close()
+        conn.close()
+    security_emails.password_changed(row["email"])
+    return {"success": True}
+
+
+@app.route("/logout-other-devices", methods=["POST"])
+@login_required
+@shared_limiter.limit("20 per hour")
+@shared_limiter.limit("5 per 15 minutes", key_func=password_try_key, deduct_when=lambda r: r.status_code == 403)
+def logout_other_devices():
+    """Settings -> "Log out all other devices". Asks for the password, then ends every other login and keeps this one."""
+    data = json_input.body()
+    conn = mysql.connector.connect(**db_config)
+    cursor = conn.cursor(dictionary=True)
+    try:
+        if not _checked_account(cursor, json_input.text(data, "password")):
+            app.logger.warning("logout-other-devices: wrong password")
+            return {"error": "That password isn't right."}, 403
+        cancel_reset_links(cursor, current_user.id)
+        session_epoch.bump(cursor, current_user.id)
+        session["epoch"] = session_epoch.epoch_of(cursor, current_user.id)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        return {"error": server_error("logout_other_devices")}, 500
+    finally:
+        cursor.close()
+        conn.close()
+    return {"success": True}
 
 
 @app.route("/logout", methods=["POST"])
@@ -1435,9 +2123,111 @@ def logout():
     return {"success": True}
 
 
+@app.route("/delete-account", methods=["POST"])
+@login_required
+@shared_limiter.limit("5 per hour")
+def delete_account():
+    """Delete the logged-in user and everything they own, then log them out.
+    Needs the account password and the word DELETE, so a stolen session or a mis-click can't do it.
+    One transaction: either everything is deleted or nothing is."""
+    data = json_input.body()
+    if json_input.text(data, "confirm", strip=True) != "DELETE":
+        return {"error": "Type DELETE to confirm."}, 400
+    password = json_input.text(data, "password")
+    uid = current_user.id
+
+    conn = mysql.connector.connect(**db_config)
+    cursor = conn.cursor(dictionary=True)
+    try:
+        cursor.execute("SELECT password_hash FROM users WHERE id = %s", (uid,))
+        row = cursor.fetchone()
+        if not row or not bcrypt.checkpw(password.encode("utf-8"), row["password_hash"].encode("utf-8")):
+            app.logger.warning("delete-account: wrong password")
+            return {"error": "That password isn't right."}, 403
+
+        cursor.execute("SELECT table_name AS t FROM information_schema.tables WHERE table_schema = DATABASE()")
+        tables = {r["t"] for r in cursor.fetchall()}
+        my_products = "SELECT id FROM products WHERE user_id = %s"
+        steps = [
+            # shares: people who opened my links, links I opened, then my links
+            ("share_access", "DELETE FROM share_access WHERE share_link_id IN (SELECT id FROM share_links WHERE owner_id = %s)"),
+            ("share_access", "DELETE FROM share_access WHERE viewer_id = %s"),
+            ("share_links", "DELETE FROM share_links WHERE owner_id = %s"),
+            # trades: the cards in each trade, then the trades
+            # trade offers to or from me (migration 014): open ones disappear for the other person too; nothing moves
+            ("trade_offer_items", "DELETE FROM trade_offer_items WHERE offer_id IN (SELECT id FROM trade_offers WHERE from_user = %s OR to_user = %s)"),
+            ("trade_offers", "DELETE FROM trade_offers WHERE from_user = %s OR to_user = %s"),
+            ("trade_items", "DELETE FROM trade_items WHERE trade_id IN (SELECT id FROM trades WHERE user_id = %s)"),
+            ("trades", "DELETE FROM trades WHERE user_id = %s"),
+            # binder
+            ("sold", "DELETE FROM sold WHERE user_id = %s"),
+            ("collection", "DELETE FROM collection WHERE user_id = %s"),
+            # watchlist cards and everything hanging off them
+            ("alerts", f"DELETE FROM alerts WHERE product_id IN ({my_products})"),
+            # email confirmation, remembered devices and the account-email log (migration 018)
+            ("email_confirmations", "DELETE FROM email_confirmations WHERE user_id = %s"),
+            ("known_devices", "DELETE FROM known_devices WHERE user_id = %s"),
+            ("account_mail_log", "DELETE FROM account_mail_log WHERE user_id = %s"),
+            # price alerts (feature/alerts): rules, delivery settings, linked Discord account, queued digests
+            ("price_alerts", "DELETE FROM price_alerts WHERE user_id = %s"),
+            ("alert_settings", "DELETE FROM alert_settings WHERE user_id = %s"),
+            ("discord_links", "DELETE FROM discord_links WHERE user_id = %s"),
+            ("alert_outbox", "DELETE FROM alert_outbox WHERE user_id = %s"),
+            ("sealed_holdings", "DELETE FROM sealed_holdings WHERE user_id = %s"),   # sealed boxes (migration 013)
+            ("grade_checks", "DELETE FROM grade_checks WHERE user_id = %s"),         # saved grade checks (migration 016)
+            ("product_condition_prices", f"DELETE FROM product_condition_prices WHERE product_id IN ({my_products})"),
+            ("price_history", f"DELETE FROM price_history WHERE product_id IN ({my_products})"),
+            ("products", "DELETE FROM products WHERE user_id = %s"),
+            # the account itself, with its last_seen time (a column on this row)
+            ("users", "DELETE FROM users WHERE id = %s"),
+        ]
+        deleted = {}
+        for table, sql in steps:
+            if table not in tables:            # e.g. a table from a migration that hasn't run yet
+                continue
+            cursor.execute(sql, (uid,) * sql.count("%s"))
+            deleted[table] = deleted.get(table, 0) + cursor.rowcount
+        conn.commit()
+        app.logger.warning("account deleted (%d rows)", sum(deleted.values()))   # no username in the log
+        # Log out like /logout: an empty session makes Flask delete the 30-day cookie instead of re-sending it.
+        # Other devices' cookies stop working too: load_user finds no row and treats them as logged out.
+        logout_user()
+        session.clear()
+        return {"success": True, "deleted": deleted}
+    except Exception:
+        conn.rollback()
+        return {"error": server_error("delete_account")}, 500
+    finally:
+        cursor.close()
+        conn.close()
+
+
 # ============================================================
 # Trade logging routes
 # ============================================================
+
+def _chunks(seq, n):
+    seq = list(seq)
+    return [seq[i:i + n] for i in range(0, len(seq), n)]
+
+
+def _latest_prices(cursor, product_ids):
+    """{product_id: latest price (float)} for many cards: ONE query per 500 cards, and MySQL picks each card's newest row itself
+    (it never sends a card's whole price history to Python). Same answer as _current_price for each card, ties included
+    (two prices with the same time: the older row)."""
+    out = {}
+    hint = price_history_hint(cursor)
+    for chunk in _chunks(sorted(product_ids), 500):
+        cursor.execute(
+            f"SELECT p.id AS product_id, (SELECT price FROM price_history{hint} WHERE product_id = p.id "
+            f"ORDER BY recorded_at DESC, id ASC LIMIT 1) AS price FROM products p WHERE p.id IN ({','.join(['%s'] * len(chunk))})",
+            tuple(chunk)
+        )
+        for row in cursor.fetchall():
+            if row["price"] is not None:
+                out[row["product_id"]] = float(row["price"])
+    return out
+
 
 def _current_price(cursor, product_id):
     """Get a card's latest price from price_history. Returns float or None."""
@@ -1452,25 +2242,50 @@ def _current_price(cursor, product_id):
         # row may be a dict or tuple depending on cursor type
         return float(row["price"]) if isinstance(row, dict) else float(row[0])
     return None
+
+
+class TradeInputError(Exception):
+    """A trade request that is wrong in a way the person can fix (shown to them as is)."""
+
+
 @app.route("/log-trade", methods=["POST"])
 @login_required
 def log_trade():
-    data = request.get_json() or {}
+    data = json_input.body()
     from datetime import date
 
     trade_date = data.get("trade_date") or str(date.today())
-    cash_amount = float(data.get("cash_amount") or 0)
+    try:
+        if not isinstance(trade_date, str):
+            raise ValueError
+        date.fromisoformat(trade_date)                       # a real calendar day, written 2026-12-01
+    except ValueError:
+        return {"success": False, "error": "Check the date: it must be a real day, like 2026-12-01."}, 400
+    try:
+        cash_amount = float(data.get("cash_amount") or 0)
+    except (TypeError, ValueError):
+        return {"success": False, "error": "Check the cash amount: it must be a number of 0 or more."}, 400
+    if cash_amount > 1000000:
+        return {"success": False, "error": "Check the cash amount: the most is $1,000,000."}, 400
     cash_direction = data.get("cash_direction") or "none"
-    notes = (data.get("notes") or "").strip()
+    notes = json_input.text(data, "notes", strip=True)
+    if len(notes) > 2000:
+        return {"success": False, "error": "The notes are too long (the most is 2,000 characters)."}, 400
 
     gave_items = data.get("gave") or []
     got_items = data.get("got") or []
 
-    if not gave_items or not got_items:
-        return {"success": False, "error": "Add at least one card on each side"}, 400
+    if not isinstance(gave_items, list) or not isinstance(got_items, list):
+        return {"success": False, "error": "Send the cards as lists."}, 400
+    if not gave_items and not got_items:
+        # one side may be empty (a gift, or a card sold for cash); no cards at all is not a trade
+        return {"success": False, "error": "Add at least one card, on either side."}, 400
+    if cash_direction not in ("none", "paid", "received") or cash_amount != cash_amount or cash_amount < 0 or cash_amount in (float("inf"),):
+        return {"success": False, "error": "Check the cash amount: it must be a number of 0 or more."}, 400
 
     conn = mysql.connector.connect(**db_config)
     cursor = conn.cursor(dictionary=True)
+    not_removed = []       # cards you gave that were not in your collection: nothing was taken out for them
     try:
         cursor.execute(
             """INSERT INTO trades
@@ -1480,11 +2295,32 @@ def log_trade():
         )
         trade_id = cursor.lastrowid
 
+        def parse_value(raw):
+            """A blank agreed value stays NULL (unknown); a typed 0 stays 0."""
+            if raw in (None, ""):
+                return None
+            val = float(raw)
+            if val != val or val in (float("inf"), float("-inf")) or val < 0:
+                raise ValueError("agreed value")
+            return val
+
         def add_item(side, item):
+            if not isinstance(item, dict):
+                raise TradeInputError("Each card must be an object.")
             pid = item.get("product_id") or None
-            name = (item.get("name") or "").strip()
-            val = item.get("agreed_value")
-            val = float(val) if val not in (None, "") else None
+            if pid is not None:
+                try:
+                    pid = int(pid)
+                except (TypeError, ValueError):
+                    raise TradeInputError("That card is not one of your saved cards.")
+                # a product id from the browser must be my saved card (the page saves a card first and sends the id that gives back)
+                # mine (products.user_id) OR in my collection right now (old rows can have no owner); anything else is refused
+                cursor.execute("SELECT p.id FROM products p WHERE p.id = %s AND (p.user_id = %s OR EXISTS "
+                               "(SELECT 1 FROM collection c WHERE c.product_id = p.id AND c.user_id = %s))", (pid, current_user.id, current_user.id))
+                if cursor.fetchone() is None:
+                    raise TradeInputError("That card is not one of your saved cards. Pick it from the search again.")
+            name = json_input.text(item, "name", strip=True)[:255]
+            val = parse_value(item.get("agreed_value"))
             cursor.execute(
                 "INSERT INTO trade_items (trade_id, side, product_id, card_name, agreed_value) VALUES (%s, %s, %s, %s, %s)",
                 (trade_id, side, pid, name, val)
@@ -1493,17 +2329,38 @@ def log_trade():
 
         for item in gave_items:
             pid, val = add_item("gave", item)
-            if pid:
-                cursor.execute(
-                    "SELECT id, quantity FROM collection WHERE product_id = %s AND user_id = %s ORDER BY date_added ASC LIMIT 1",
-                    (pid, current_user.id)
-                )
+            if not pid:
+                continue
+            cid = item.get("collection_id")
+            if cid not in (None, ""):
+                # the owner picked this copy: it must be theirs and be this card
+                try:
+                    cid = int(cid)
+                except (TypeError, ValueError):
+                    conn.rollback()
+                    return {"success": False, "error": "That copy is not in your collection."}, 400
+                cursor.execute("SELECT id, quantity FROM collection WHERE id = %s AND user_id = %s AND product_id = %s",
+                               (cid, current_user.id, pid))
                 row = cursor.fetchone()
-                if row:
-                    if row["quantity"] and row["quantity"] > 1:
-                        cursor.execute("UPDATE collection SET quantity = quantity - 1 WHERE id = %s", (row["id"],))
-                    else:
-                        cursor.execute("DELETE FROM collection WHERE id = %s", (row["id"],))
+                if not row:
+                    conn.rollback()
+                    return {"success": False, "error": "That copy is not in your collection, so nothing was saved. Pick the copy again."}, 400
+            else:
+                cursor.execute("SELECT id, quantity FROM collection WHERE product_id = %s AND user_id = %s ORDER BY date_added ASC",
+                               (pid, current_user.id))
+                rows = cursor.fetchall()
+                if len(rows) > 1:
+                    # several copies and none picked: never guess which one leaves your collection
+                    conn.rollback()
+                    return {"success": False, "error": f"You own more than one copy of {(item.get('name') or 'a card').strip()}. Pick which copy you gave."}, 400
+                row = rows[0] if rows else None
+            if not row:
+                not_removed.append(json_input.text(item, "name", strip=True) or "a card")
+                continue
+            if row["quantity"] and row["quantity"] > 1:
+                cursor.execute("UPDATE collection SET quantity = quantity - 1 WHERE id = %s", (row["id"],))
+            else:
+                cursor.execute("DELETE FROM collection WHERE id = %s", (row["id"],))
 
         for item in got_items:
             pid, val = add_item("got", item)
@@ -1516,13 +2373,22 @@ def log_trade():
                 if row:
                     cursor.execute("UPDATE collection SET quantity = quantity + 1 WHERE id = %s", (row["id"],))
                 else:
+                    paid = val                                  # blank stays unknown (NULL), a typed 0 stays 0
+                    if paid is None and not paid_nullable(cursor):
+                        paid = 0                                # column can't hold "unknown" yet; 0 is read back as unknown
                     cursor.execute(
                         "INSERT INTO collection (user_id, product_id, quantity, price_paid, priority) VALUES (%s, %s, %s, %s, %s)",
-                        (current_user.id, pid, 1, val or 0, "normal")
+                        (current_user.id, pid, 1, paid, "normal")
                     )
 
         conn.commit()
-        return {"success": True, "trade_id": trade_id}
+        return {"success": True, "trade_id": trade_id, "not_removed": not_removed}
+    except TradeInputError as e:
+        conn.rollback()
+        return {"success": False, "error": str(e)}, 400
+    except ValueError:
+        conn.rollback()
+        return {"success": False, "error": "Check the agreed values and the cash amount: they must be numbers."}, 400
     except Exception:
         conn.rollback()
         return {"success": False, "error": server_error("log_trade")}, 500
@@ -1542,16 +2408,25 @@ def get_trades():
             (current_user.id,)
         )
         trades = cursor.fetchall()
+        # ONE query for every trade's cards and ONE for their latest prices (it used to be 1 + 3 per trade: 1,500 queries for 500 trades)
+        items_by_trade = {}
+        product_ids = set()
+        for chunk in _chunks([t["id"] for t in trades], 500):
+            cursor.execute(
+                f"SELECT trade_id, side, product_id, card_name, agreed_value FROM trade_items WHERE trade_id IN ({','.join(['%s'] * len(chunk))}) ORDER BY id",
+                tuple(chunk)
+            )
+            for it in cursor.fetchall():
+                items_by_trade.setdefault(it["trade_id"], []).append(it)
+                if it["product_id"]:
+                    product_ids.add(it["product_id"])
+        prices = _latest_prices(cursor, product_ids)
         result = []
         for t in trades:
             cash = float(t["cash_amount"] or 0)
             direction = t["cash_direction"] or "none"
 
-            cursor.execute(
-                "SELECT side, product_id, card_name, agreed_value FROM trade_items WHERE trade_id = %s",
-                (t["id"],)
-            )
-            items = cursor.fetchall()
+            items = items_by_trade.get(t["id"], [])
 
             gave_cards = []
             got_cards = []
@@ -1561,7 +2436,7 @@ def get_trades():
             got_has_price = False
 
             for it in items:
-                market = _current_price(cursor, it["product_id"])
+                market = prices.get(it["product_id"]) if it["product_id"] else None
                 agreed = float(it["agreed_value"]) if it["agreed_value"] is not None else None
                 card = {
                     "name": it["card_name"],
@@ -1581,7 +2456,8 @@ def get_trades():
 
             net_now = None
             pct_now = None
-            if gave_has_price and got_has_price:
+            # an empty side counts as 0 (a gift, or a card sold for cash); a side WITH cards needs at least one price
+            if (gave_has_price or not gave_cards) and (got_has_price or not got_cards):
                 gave_total = gave_market_total + (cash if direction == "paid" else 0)
                 got_total = got_market_total + (cash if direction == "received" else 0)
                 net_now = round(got_total - gave_total, 2)
@@ -1591,6 +2467,7 @@ def get_trades():
             result.append({
                 "id": t["id"],
                 "trade_date": t["trade_date"].isoformat() if hasattr(t["trade_date"], "isoformat") else t["trade_date"],
+                "accepted_at": utc_iso(t.get("accepted_at")),            # only trades made by accepting an offer have it (database change 015); a hand-logged trade keeps the date typed. trades.created_at is NEVER used for the day.
                 "gave_cards": gave_cards,
                 "got_cards": got_cards,
                 "gave_market_total": round(gave_market_total, 2) if gave_has_price else None,
@@ -1618,192 +2495,56 @@ def delete_trade(trade_id):
     cursor = conn.cursor()
     try:
         cursor.execute("DELETE FROM trades WHERE id = %s AND user_id = %s", (trade_id, current_user.id))
+        removed = cursor.rowcount
         conn.commit()
+        if not removed:        # already deleted (another tab) or not yours
+            return {"success": False, "error": "That trade is not in your list any more."}, 404
         return {"success": True}
     except Exception:
         return {"success": False, "error": server_error("delete_trade")}, 500
     finally:
         cursor.close()
         conn.close()
+def email_flags(user_id):
+    """For Settings: whether this account's email is confirmed (True/False, None before migration 018) and whether the site can send email at all.
+    Cheap while 018 has not been run: login_emails.supported() asks the database at most every 30 seconds."""
+    try:
+        if not login_emails.supported():
+            return None, False
+        conn = mysql.connector.connect(**db_config)
+        try:
+            cur = conn.cursor()
+            confirmed = login_emails.email_confirmed(cur, user_id)
+            cur.close()
+        finally:
+            conn.close()
+        return confirmed, login_emails.sending_available()
+    except Exception:
+        return None, False
+
+
 @app.route("/me")
 def me():
     if current_user.is_authenticated:
-        return {"user": {"id": current_user.id, "username": current_user.username, "email": current_user.email}}
+        confirmed, sending = email_flags(current_user.id)
+        return {"user": {"id": current_user.id, "username": current_user.username, "email": current_user.email,
+                         "email_confirmed": confirmed, "email_sending": sending,
+                         "alerts_enabled": alert_routes.alerts_enabled(),
+                         "condition_signs": signs_supported(),
+                         "alerts_problem": alerts_problem(current_user.id) if alert_routes.alerts_enabled() else None}}
     return {"user": None}
 # ============================================================
 # Share link routes
 # ============================================================
 
-@app.route("/create-share", methods=["POST"])
-@login_required
-def create_share():
-    import secrets
-    from datetime import datetime, timedelta
-    data = request.get_json() or {}
-    duration = data.get("duration", "24h")  # '1h', '12h', '24h', 'infinite'
-    label = (data.get("label") or "").strip() or None
-
-    # Work out when it expires
-    hours_map = {"1h": 1, "12h": 12, "24h": 24}
-    if duration == "infinite":
-        expires_at = None
-    else:
-        hrs = hours_map.get(duration, 24)
-        expires_at = datetime.now() + timedelta(hours=hrs)
-
-    token = secrets.token_urlsafe(24)  # unguessable random code
-
-    conn = mysql.connector.connect(**db_config)
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "INSERT INTO share_links (token, owner_id, label, expires_at) VALUES (%s, %s, %s, %s)",
-            (token, current_user.id, label, expires_at)
-        )
-        conn.commit()
-        return {"success": True, "token": token}
-    except Exception:
-        return {"success": False, "error": server_error("create_share")}, 500
-    finally:
-        cursor.close()
-        conn.close()
-
-
-@app.route("/my-shares")
-@login_required
-def my_shares():
-    conn = mysql.connector.connect(**db_config)
-    cursor = conn.cursor(dictionary=True)
-    try:
-        cursor.execute(
-            "SELECT id, token, label, expires_at, active, created_at FROM share_links WHERE owner_id = %s ORDER BY created_at DESC",
-            (current_user.id,)
-        )
-        rows = cursor.fetchall()
-        shares = []
-        for r in rows:
-            shares.append({
-                "id": r["id"],
-                "token": r["token"],
-                "label": r["label"],
-                "expires_at": r["expires_at"].isoformat() if r["expires_at"] else None,
-                "active": bool(r["active"]),
-                "created_at": r["created_at"].isoformat() if r["created_at"] else None,
-            })
-        return {"shares": shares}
-    finally:
-        cursor.close()
-        conn.close()
-
-
-@app.route("/revoke-share/<int:share_id>", methods=["POST"])
-@login_required
-def revoke_share(share_id):
-    conn = mysql.connector.connect(**db_config)
-    cursor = conn.cursor()
-    try:
-        cursor.execute(
-            "UPDATE share_links SET active = 0 WHERE id = %s AND owner_id = %s",
-            (share_id, current_user.id)
-        )
-        conn.commit()
-        return {"success": True}
-    finally:
-        cursor.close()
-        conn.close()
-
-
-@app.route("/shared/<token>")
-@login_required
-def view_shared(token):
-    from datetime import datetime
-    conn = mysql.connector.connect(**db_config)
-    cursor = conn.cursor(dictionary=True)
-    try:
-        # 1. Find the link
-        cursor.execute("SELECT * FROM share_links WHERE token = %s", (token,))
-        link = cursor.fetchone()
-        if not link or not link["active"]:
-            return {"error": "This share link is invalid or was turned off."}, 404
-
-        # 2. Check expiry
-        if link["expires_at"] is not None and link["expires_at"] < datetime.now():
-            return {"error": "This share link has expired."}, 410
-
-        owner_id = link["owner_id"]
-
-        # Record that this viewer has access (skip if owner views their own link)
-        if current_user.id != owner_id:
-            cursor.execute(
-                "INSERT IGNORE INTO share_access (share_link_id, viewer_id) VALUES (%s, %s)",
-                (link["id"], current_user.id)
-            )
-            conn.commit()
-
-        # 3. Owner's username
-        cursor.execute("SELECT username FROM users WHERE id = %s", (owner_id,))
-        owner = cursor.fetchone()
-        owner_name = owner["username"] if owner else "Unknown"
-
-        # 4. Owner's collection
-        cursor.execute("""
-            SELECT c.quantity, c.price_paid, p.name, p.set_name, p.image_url,
-                   (SELECT price FROM price_history WHERE product_id = p.id ORDER BY recorded_at DESC LIMIT 1) AS current_price
-            FROM collection c
-            JOIN products p ON c.product_id = p.id
-            WHERE c.user_id = %s
-            ORDER BY c.date_added DESC
-        """, (owner_id,))
-        collection = cursor.fetchall()
-        nullable = paid_nullable(cursor)
-        for item in collection:
-            item["price_paid"] = known_paid(item.get("price_paid"), nullable)
-            if item.get("current_price") is not None:
-                item["current_price"] = float(item["current_price"])
-
-        # 5. Owner's trades
-        cursor.execute(
-            "SELECT * FROM trades WHERE user_id = %s ORDER BY trade_date DESC, id DESC",
-            (owner_id,)
-        )
-        trade_rows = cursor.fetchall()
-        trades = []
-        for t in trade_rows:
-            cursor.execute(
-                "SELECT side, card_name, agreed_value FROM trade_items WHERE trade_id = %s",
-                (t["id"],)
-            )
-            items = cursor.fetchall()
-            gave = [{"name": it["card_name"], "agreed": float(it["agreed_value"]) if it["agreed_value"] is not None else None} for it in items if it["side"] == "gave"]
-            got = [{"name": it["card_name"], "agreed": float(it["agreed_value"]) if it["agreed_value"] is not None else None} for it in items if it["side"] == "got"]
-            trades.append({
-                "id": t["id"],
-                "trade_date": t["trade_date"].isoformat() if hasattr(t["trade_date"], "isoformat") else t["trade_date"],
-                "gave_cards": gave,
-                "got_cards": got,
-                "cash_amount": float(t["cash_amount"] or 0),
-                "cash_direction": t["cash_direction"] or "none",
-                "notes": t["notes"],
-            })
-
-        return {
-            "owner_name": owner_name,
-            "expires_at": link["expires_at"].isoformat() if link["expires_at"] else None,
-            "collection": collection,
-            "trades": trades,
-        }
-    except Exception:
-        return {"error": server_error("view_shared")}, 500
-    finally:
-        cursor.close()
-        conn.close()
-
+# create-share, my-shares, revoke-share, share-viewers and shared/<token> live in shares.py (limits, watchlist,
+# guests, live view). They are switched on at the bottom of this file.
 
 @app.route("/shared-with-me")
 @login_required
 def shared_with_me():
     """List everyone who has shared their collection with me (via links I've opened)."""
-    from datetime import datetime
+    from datetime import datetime, timezone
     conn = mysql.connector.connect(**db_config)
     cursor = conn.cursor(dictionary=True)
     try:
@@ -1818,13 +2559,13 @@ def shared_with_me():
         rows = cursor.fetchall()
         shares = []
         for r in rows:
-            if r["expires_at"] is not None and r["expires_at"] < datetime.now():
+            if r["expires_at"] is not None and r["expires_at"] < datetime.now(timezone.utc).replace(tzinfo=None):      # expires_at is stored in UTC
                 continue
             shares.append({
                 "token": r["token"],
                 "owner_name": r["owner_name"],
                 "label": r["label"],
-                "expires_at": r["expires_at"].isoformat() if r["expires_at"] else None,
+                "expires_at": r["expires_at"].isoformat() + "Z" if r["expires_at"] else None,        # UTC: say so, or a browser reads it as local time
             })
         return {"shares": shares}
     except Exception:
@@ -1852,6 +2593,13 @@ def column_exists(cursor, table, column):
     return bool(row) and (row["n"] if isinstance(row, dict) else row[0]) > 0
 
 
+# Price alerts (migration 003): every route lives in alerts/routes.py and stays switched off until
+# ALERTS_ENABLED=true is in .env. alerts_problem() feeds the "Discord DMs are closed" banner via /me.
+import alerts.routes as alert_routes  # noqa: E402
+alerts_problem = alert_routes.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error,
+                                       table_exists=table_exists)
+
+
 # Movers and the set list skip market_cards rows the nightly sweep hasn't refreshed in this many days.
 # A row stops being refreshed when PokeTrace renames its set (the sweep asks for the old name and the card
 # isn't returned), and its prices then freeze while still looking current.
@@ -1863,6 +2611,7 @@ FEATURED_SET = "me-30th-celebration-classic-collection"
 
 
 @app.route("/market-sets")
+@limiter.limit("120 per minute;5000 per day")
 def market_sets():
     """Sets that have enough ranked cards to be worth filtering by."""
     conn = mysql.connector.connect(**db_config)
@@ -1885,6 +2634,7 @@ def market_sets():
 
 
 @app.route("/new-set")
+@limiter.limit("120 per minute;5000 per day")
 def new_set():
     """The home page's set section: its cards by price (high to low).
     FEATURED_SET set -> that set, labeled as our pick ("featured": true, no release date claimed).
@@ -1919,6 +2669,7 @@ def new_set():
         cards = [{"poketrace_id": r["poketrace_id"], "name": r["name"], "set_name": r["set_name"],
                   "card_number": r["card_number"], "rarity": r["rarity"], "image_url": r["image_url"],
                   "price": float(r["avg1d"]), "sale_count": r["sale_count"]} for r in cursor.fetchall()]
+        cards = sorted(tcg_prices.overlay(cursor, cards), key=lambda c: -(c["price"] or 0))  # TCGplayer Market, still highest first
         if not cards:
             # e.g. the featured set isn't tracked yet: add it with load_all_sets.py, then wait for the 3 AM sweep
             return {"set": None, "cards": [], "reason": f"no priced cards yet for {found['slug']}"}
@@ -1935,6 +2686,7 @@ def new_set():
 
 
 @app.route("/discovery")
+@limiter.limit("120 per minute;5000 per day")
 def discovery():
     """Top gainers, losers, most-traded. Public market data.
     Query params: ?set=<slug>&window=7d|30d"""
@@ -2010,7 +2762,7 @@ def discovery():
                     "sale_count": r["sale_count"],
                     "sold_window": int(r["sold_window"]) if r.get("sold_window") is not None else None,
                 })
-            return out
+            return tcg_prices.overlay(cursor, out)  # TCGplayer Market when we have one (price_source says which)
 
         meta_sql = "SELECT MAX(last_synced) AS synced, COUNT(*) AS total FROM market_cards"
         if set_slug:
@@ -2026,7 +2778,7 @@ def discovery():
             "window": window,
             "volume_window_days": volume_days,
             "set": set_slug,
-            "last_synced": meta["synced"].isoformat() if meta["synced"] else None,
+            "last_synced": utc_iso(meta["synced"]),
             "cards_tracked": meta["total"],
         }
     except Exception:
@@ -2036,51 +2788,10 @@ def discovery():
         conn.close()
 
 
-@app.route("/share-viewers/<int:share_id>")
-@login_required
-def share_viewers(share_id):
-    """Who has opened one of MY share links. Shows first 10."""
-    conn = mysql.connector.connect(**db_config)
-    cursor = conn.cursor(dictionary=True)
-    try:
-        # Confirm this link belongs to the person asking
-        cursor.execute(
-            "SELECT id FROM share_links WHERE id = %s AND owner_id = %s",
-            (share_id, current_user.id)
-        )
-        if not cursor.fetchone():
-            return {"error": "Not found"}, 404
-
-        cursor.execute("""
-            SELECT u.username, sa.first_opened
-            FROM share_access sa
-            JOIN users u ON sa.viewer_id = u.id
-            WHERE sa.share_link_id = %s
-            ORDER BY sa.first_opened DESC
-            LIMIT 10
-        """, (share_id,))
-        rows = cursor.fetchall()
-
-        cursor.execute(
-            "SELECT COUNT(*) AS n FROM share_access WHERE share_link_id = %s",
-            (share_id,)
-        )
-        total = cursor.fetchone()["n"]
-
-        viewers = [{
-            "username": r["username"],
-            "first_opened": r["first_opened"].isoformat() if r["first_opened"] else None,
-        } for r in rows]
-
-        return {"viewers": viewers, "total": total}
-    except Exception:
-        return {"error": server_error("share_viewers")}, 500
-    finally:
-        cursor.close()
-        conn.close()
 
 
 # ---- Honest condition prices ----
+# The rules themselves (condition_summary, graded_summary, LOW_DATA_SALES, ...) live in price_rules.py.
 # The card page shows, for each condition: TCGplayer's price, how many TCGplayer sales backed it in the
 # last 30 days, and a status. PokeTrace's own saleCount is a LIFETIME total, so it can't tell a busy card
 # from one that last sold a year ago; the 30-day count comes from each condition's daily history.
@@ -2090,103 +2801,12 @@ def share_viewers(share_id):
 #         instead of that carried-forward number. We never make up a price.
 # That's 6 PokeTrace requests per card (1 detail + 5 histories), so the result is kept for 6 hours in a
 # small file per card, shared by all gunicorn workers and kept across restarts.
-CONDITION_KEYS = ["NEAR_MINT", "LIGHTLY_PLAYED", "MODERATELY_PLAYED", "HEAVILY_PLAYED", "DAMAGED"]
 PRICE_CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cache", "card-prices")
 PRICE_CACHE_SECONDS = 6 * 3600
 PRICE_CACHE_VERSION = 3   # bump when the cached summary's shape changes
 PRICE_CACHE_SHORT = 30 * 60   # a summary made without sale counts (budget guard) is retried sooner
-LOW_DATA_SALES = 10
-SALES_WINDOW_DAYS = 30
+PRICE_TIME_LIMIT = 20         # seconds for ALL PokeTrace calls of one card-prices request (it can make 6 in a row)
 PT_RESERVE = 1500             # below this many PokeTrace requests left today, skip the 5 history calls
-
-
-SOURCE_LABELS = {"tcgplayer": "TCGplayer", "ebay": "eBay"}
-SOURCE_ORDER = ["tcgplayer", "ebay"]   # which site's price we show first when both have recent sales
-
-
-def condition_summary(detail, histories, today):
-    """detail: PokeTrace /cards/<id> data. histories: {condition: [daily points, newest first]} or {} when
-    the history calls were skipped (budget guard). Returns {condition: {...}}.
-
-    The shown price comes from the first site in SOURCE_ORDER that had a sale in the last 30 days, and is
-    always labelled with that site. A site's price with no sale behind it in 30 days is a carried-forward
-    number (TCGplayer kept Absol 96/95's Near mint at $164.98 from June to October), so it's never shown."""
-    cutoff = (today - timedelta(days=SALES_WINDOW_DAYS)).isoformat()
-    prices = detail.get("prices") or {}
-    out = {}
-    for cond in CONDITION_KEYS:
-        points = histories.get(cond)
-        if points is None:
-            # Counts unavailable (budget guard): show TCGplayer's price, status unknown, unless PokeTrace says
-            # it hasn't been refreshed in 30+ days. (A price can be refreshed daily with no sales behind it;
-            # without the history we can't see that, which is why the page says "sale count unavailable".)
-            tcg = (prices.get("tcgplayer") or {}).get(cond) or {}
-            fresh = (tcg.get("lastUpdated") or "")[:10] >= cutoff
-            out[cond] = {"price": tcg.get("avg") if fresh else None,
-                         "source": "TCGplayer" if fresh and tcg.get("avg") is not None else None,
-                         "status": None if fresh else "none", "sales_30d": None, "sales_30d_by_source": {},
-                         "last_sale": None, "history_from": None, "sales": []}
-            continue
-
-        with_sales = [p for p in points if (p.get("saleCount") or 0) > 0]
-        by_source = {}
-        for p in with_sales:
-            if (p.get("date") or "") >= cutoff:
-                by_source[p.get("source")] = by_source.get(p.get("source"), 0) + p["saleCount"]
-
-        source = next((src for src in SOURCE_ORDER
-                       if by_source.get(src) and ((prices.get(src) or {}).get(cond) or {}).get("avg") is not None), None)
-        n = by_source.get(source, 0) if source else 0
-        last = with_sales[0] if with_sales else None  # history is newest first
-        out[cond] = {
-            "price": ((prices.get(source) or {}).get(cond) or {}).get("avg") if source else None,
-            "source": SOURCE_LABELS.get(source, source),
-            "status": "none" if not source else ("ok" if n >= LOW_DATA_SALES else "low"),
-            "sales_30d": n,
-            "sales_30d_by_source": {SOURCE_LABELS.get(k, k): v for k, v in by_source.items()},
-            # The most recent real sale on any site: low/high are actual sale prices ("avg" is smoothed)
-            "last_sale": {"date": last.get("date"), "source": SOURCE_LABELS.get(last.get("source"), last.get("source")),
-                          "low": last.get("low"), "high": last.get("high"), "count": last.get("saleCount")} if last else None,
-            # How far back the history we fetched goes, so "no sale since at least <date>" can be said honestly
-            "history_from": points[-1].get("date") if points else None,
-            "sales": [{"date": p.get("date"), "sale_count": p.get("saleCount"), "low": p.get("low"),
-                       "high": p.get("high"), "source": p.get("source")} for p in with_sales[:10]],
-        }
-    return out
-
-
-GRADERS = ["PSA", "CGC", "BGS", "TAG", "ACE", "SGC"]   # shown in this order; others after
-
-
-def graded_summary(detail, today):
-    """Graded prices (PSA 10, CGC 9.5, ...) from the card detail we already fetch: 0 extra requests.
-    PokeTrace reports graded sales under eBay. For eBay, lastUpdated is the date of the last sale
-    (checked against the sales history 4 times out of 4), so it's our "last sold". There is no 30-day
-    count per grade without one more request per grade, so the count shown is PokeTrace's lifetime
-    total (it says it's approximate). Same honesty rules as conditions: a grade with no sale in 30 days
-    shows "No recent sales" (with its last sale), and fewer than 10 sales ever is "Low data"."""
-    cutoff = (today - timedelta(days=SALES_WINDOW_DAYS)).isoformat()
-    out = []
-    for source, block in (detail.get("prices") or {}).items():
-        for key, p in (block or {}).items():
-            company, _, grade = key.partition("_")
-            # A grade is a grading company plus a number ("PSA_10", "CGC_9_5"); "NEAR_MINT" is a condition
-            if not company.isalpha() or not re.fullmatch(r"\d{1,2}(_5)?", grade) or not isinstance(p, dict) or p.get("avg") is None:
-                continue
-            last = (p.get("lastUpdated") or "")[:10] or None
-            n = p.get("saleCount") or 0
-            recent = bool(last) and last >= cutoff
-            out.append({
-                "key": key, "company": company, "grade": grade.replace("_", "."),
-                "source": SOURCE_LABELS.get(source, source),
-                "price": p["avg"] if recent else None,
-                "last_sold": last, "last_price": p["avg"],
-                "sales_ever": n, "approx": bool(p.get("approxSaleCount")),
-                "status": "none" if not recent else ("low" if n < LOW_DATA_SALES else "ok"),
-            })
-    rank = {c: i for i, c in enumerate(GRADERS)}
-    out.sort(key=lambda g: (rank.get(g["company"], len(GRADERS)), g["company"], -float(g["grade"])))
-    return out
 
 
 def _price_cache_path(poketrace_id):
@@ -2195,18 +2815,26 @@ def _price_cache_path(poketrace_id):
     return os.path.join(PRICE_CACHE_DIR, f"v{PRICE_CACHE_VERSION}-" + hashlib.sha1(poketrace_id.encode()).hexdigest() + ".json")
 
 
+def read_price_cache(poketrace_id):
+    """The card page's cached summary if it hasn't expired, else None. Never calls PokeTrace."""
+    import json
+    try:
+        with open(_price_cache_path(poketrace_id)) as f:
+            hit = json.load(f)
+        return hit if hit.get("expires", 0) > time.time() else None
+    except (OSError, ValueError):
+        return None
+
+
 def cached_condition_prices(poketrace_id):
     """The card's condition summary, from the 6-hour file cache or fresh from PokeTrace. None if PokeTrace fails."""
     import json
     path = _price_cache_path(poketrace_id)
-    try:
-        with open(path) as f:
-            hit = json.load(f)
-        if hit.get("expires", 0) > time.time():
-            return hit
-    except (OSError, ValueError):
-        pass
+    hit = read_price_cache(poketrace_id)
+    if hit:
+        return hit
 
+    started = time.monotonic()
     status, detail = poketrace_get(f"/cards/{poketrace_id}")
     if status != 200 or not detail:
         return None
@@ -2214,21 +2842,40 @@ def cached_condition_prices(poketrace_id):
     remaining = PT_REMAINING["value"]
     counts = remaining is None or remaining >= PT_RESERVE
     histories = {}
+    unloaded = []
     if counts:
         for cond in CONDITION_KEYS:
-            h_status, hist = poketrace_get(f"/cards/{poketrace_id}/prices/{cond}/history",
-                                           params={"period": "all", "limit": 60})
-            histories[cond] = (hist.get("data", []) or []) if h_status == 200 and hist else []
+            # One time limit for the whole card: up to 5 history calls in a row used to hold a worker for 15 s each. When the time
+            # is up (or a call fails) the rest are left as "not loaded", never as "no sales"; that summary is kept only briefly.
+            left = PRICE_TIME_LIMIT - (time.monotonic() - started)
+            if left < 1:
+                unloaded.append(cond)
+                continue
+            try:
+                h_status, hist = poketrace_get(f"/cards/{poketrace_id}/prices/{cond}/history",
+                                               params={"period": "all", "limit": 60}, timeout=min(15, left))
+            except requests.exceptions.RequestException:
+                unloaded.append(cond)
+                continue
+            if h_status == 200 and hist:
+                histories[cond] = hist.get("data", []) or []
+            else:
+                unloaded.append(cond)
+        if unloaded:
+            app.logger.warning("card prices: %s not loaded for %s", ",".join(unloaded), poketrace_id)
+        counts = len(unloaded) < len(CONDITION_KEYS)       # none loaded = same as the budget guard: no counts at all
+        if not counts:
+            unloaded = []
     else:
         app.logger.warning("PokeTrace budget low (%s left): condition prices without sale counts", remaining)
 
     from datetime import datetime, timezone
     result = {
-        "conditions": condition_summary(detail, histories, datetime.now(timezone.utc).date()),
+        "conditions": condition_summary(detail, histories, datetime.now(timezone.utc).date(), unloaded=unloaded),
         "graded": graded_summary(detail, datetime.now(timezone.utc).date()),
         "counts_available": counts,
         "fetched_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "expires": time.time() + (PRICE_CACHE_SECONDS if counts else PRICE_CACHE_SHORT),
+        "expires": time.time() + (PRICE_CACHE_SECONDS if counts and not unloaded else PRICE_CACHE_SHORT),
     }
     try:  # write to a temp file, then rename: another worker never reads a half-written file
         os.makedirs(PRICE_CACHE_DIR, exist_ok=True)
@@ -2241,8 +2888,23 @@ def cached_condition_prices(poketrace_id):
     return result
 
 
+def lp_signs_for_page(conds, nm_market=None):
+    """Lightly played plus and minus for the card page, made from the same sales as the five conditions. None until the LP+/LP- database change is made."""
+    if not signs_supported():
+        return None
+    from datetime import datetime, timezone
+    today = datetime.now(timezone.utc).date()
+    out = {}
+    for sign in price_rules.SIGNS:
+        r = price_rules.lp_sign_price(sign, conds, today, nm_market)
+        out[sign] = {"name": price_rules.SIGN_NAMES[sign], "price": r["price"], "status": r["status"], "reason": r["reason"],
+                     "note": price_rules.sign_note(r), "source": r["source"], "plain_price": r["plain_price"]}
+    return out
+
+
 @app.route("/card-prices/<path:poketrace_id>")
-@limiter.limit("60 per minute;1000 per day")
+@limiter.limit("60 per minute")
+@shared_limiter.limit(lambda: pt_daily_cap(), key_func=visitor_key, scope="pt-spend")
 def card_prices(poketrace_id):
     """Every condition's price with its 30-day sale count and status, plus the chosen condition's
     recent sales. Public market data. Query: ?condition=NEAR_MINT|LIGHTLY_PLAYED|..."""
@@ -2254,15 +2916,30 @@ def card_prices(poketrace_id):
     try:
         data = cached_condition_prices(poketrace_id)
         if data is None:
+            if pt_spending_paused():
+                return {"error": PAUSED_MESSAGE}, 503
             return {"error": "Price service is busy. Try again in a minute."}, 502
         conds = data["conditions"]
         chosen = conds[condition]
+        headline = None  # TCGplayer Market from our own database (TCGCSV), never fetched from the browser
+        nm_market = None  # the same price a Near mint copy is valued at (3 days fresh): the Near mint price shown next to plus/minus
+        try:
+            conn = mysql.connector.connect(**db_config)
+            cursor = conn.cursor(dictionary=True)
+            headline = tcg_prices.card_headline(cursor, poketrace_id)
+            nm_market = tcg_prices.market_for_card(cursor, poketrace_id)
+            cursor.close()
+            conn.close()
+        except Exception:
+            app.logger.warning("tcgplayer headline lookup failed")
         return {
+            "tcgplayer": headline,
             "condition": condition,
             "price": chosen["price"],
             "prices": {c: v["price"] for c, v in conds.items()},  # older pages read this
-            "sales": chosen["sales"],
+            "sales": chosen["sales"][:10],
             "conditions": {c: {k: v for k, v in e.items() if k != "sales"} for c, e in conds.items()},
+            "lp_signs": lp_signs_for_page(conds, nm_market),
             "graded": data.get("graded", []),
             "counts_available": data["counts_available"],
             "low_data_below": LOW_DATA_SALES,
@@ -2271,6 +2948,33 @@ def card_prices(poketrace_id):
         }
     except Exception:
         return {"error": server_error("card_prices")}, 500
+
+
+import shares  # share links: limits, watchlist, guests, live view (migration 009)
+shares.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error, value_sql=value_sql,
+                value_item=value_item, paid_nullable=paid_nullable, known_paid=known_paid)
+
+import friends  # invite links and friends (migration 008)
+friends.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error,
+                 value_sql=value_sql, value_item=value_item)
+import friend_requests  # ask someone by their exact username (migration 019)
+friend_requests.init_app(app, db_config=db_config, server_error=server_error)
+
+import friend_trades  # trade offers between friends (migration 014)
+friend_trades.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error, paid_nullable=paid_nullable)
+
+import sealed_routes  # sealed products: search, product page, what people own (migration 013)
+sealed_routes.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error, parse_paid=parse_paid)
+import sets_routes  # browse by set: every set, every card in a set (read-only)
+sets_routes.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error)
+import weekly_routes  # the weekly article: serves the edition files agents/weekly_edition.py writes (read-only)
+weekly_routes.init_app(app, limiter=limiter)
+import grade_routes  # Grade check in the scanner: photo gate and estimated grade from two photos (measured in the ML service, nothing saved)
+grade_routes.init_app(app, limiter=limiter)
+import grade_tracker  # My grade checks: numbers saved by choice, the real grade entered later (migration 016; hidden until it has run)
+grade_tracker.init_app(app, db_config=db_config, limiter=limiter, server_error=server_error)
+import browse_budget  # one daily budget of cards across every price page that needs no login (after all routes exist)
+browse_budget.init_app(app, limiter=limiter, shared_limiter=shared_limiter, visitor_key=visitor_key, client_ip=client_ip, via_tunnel=via_tunnel)
 
 
 if __name__ == "__main__":

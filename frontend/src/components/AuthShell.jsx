@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 // Full-screen frame for Login / Signup (these pages have no header)
 export default function AuthShell({ title, subtitle, error, children, footer }) {
   return (
-    <div className="min-h-screen bg-showroom text-chalk flex flex-col items-center justify-center px-4 py-10">
+    <div className="min-h-screen bg-showroom text-chalk flex flex-col items-center justify-center px-4 pb-[calc(2.5rem+env(safe-area-inset-bottom))] pt-[calc(2.5rem+env(safe-area-inset-top))]">
       <Link to="/" aria-label="Buynder home" className="mb-8 rounded-full">
         <img src="/buynder-logo.png" alt="Buynder" className="h-11 w-auto" />
       </Link>
@@ -22,6 +22,8 @@ export default function AuthShell({ title, subtitle, error, children, footer }) 
 
         <p className="text-sm text-chalk-soft text-center mt-7">{footer}</p>
       </main>
+      {/* The installed app has no browser Back button, and these pages have no header: always offer a way out */}
+      <Link to="/" className="mt-6 inline-flex items-center py-3 text-sm font-semibold text-chalk-soft hover:text-chalk">← Back to Buynder</Link>
     </div>
   )
 }

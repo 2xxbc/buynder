@@ -1,7 +1,7 @@
 """Ops dashboard: a read-only status board for the ops agents, on port 5190.
 
 Separate from the public API (../app.py) and not behind the Cloudflare tunnel. Only the LAN
-(10.0.0.0/24), Tailscale (100.64.0.0/10) and this machine may connect; everyone else gets 403.
+(the subnet this machine is on, detected at startup), Tailscale (100.64.0.0/10) and this machine may connect; everyone else gets 403.
 
     GET /            the TV page (refreshes itself every 10 s)
     GET /api/status  the same data as JSON, plus a "spoken_summary" for the voice assistant
@@ -18,6 +18,7 @@ import ipaddress
 import json
 import os
 import shutil
+import sys
 import threading
 import time
 from datetime import datetime, timezone
@@ -29,7 +30,11 @@ REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.environ.get("OPS_DATA_DIR", os.path.join(REPO, "data"))
 
-ALLOWED_NETS = [ipaddress.ip_network(n) for n in ("10.0.0.0/24", "100.64.0.0/10", "127.0.0.0/8", "::1/128")]
+sys.path.insert(0, REPO)                                   # host_addresses.py lives in the repo root
+from host_addresses import own_lan_networks  # noqa: E402
+
+# The LAN subnet(s) this machine is on right now (detected at startup, e.g. 10.0.0.0/24), Tailscale, this machine
+ALLOWED_NETS = sorted(own_lan_networks(), key=str) + [ipaddress.ip_network(n) for n in ("100.64.0.0/10", "127.0.0.0/8", "::1/128")]
 # Browsers on these origins may call /api/status: a page on port 8080 of this machine, plus any listed in
 # OPS_CORS_ORIGINS=http://a:8080,http://b:8080 (e.g. a Raspberry Pi's voice-assistant page on the LAN; set it in
 # the systemd unit). Server-to-server requests don't need CORS at all.

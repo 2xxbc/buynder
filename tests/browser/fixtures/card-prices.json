@@ -1,0 +1,335 @@
+{
+  "condition": "NEAR_MINT",
+  "conditions": {
+    "DAMAGED": {
+      "history_from": "2026-10-05",
+      "last_sale": {
+        "count": 1,
+        "date": "2026-11-27",
+        "high": 99.99,
+        "low": 99.99,
+        "source": "TCGplayer"
+      },
+      "price": 142.05,
+      "sales_30d": 2,
+      "sales_30d_by_source": {
+        "TCGplayer": 2
+      },
+      "source": "TCGplayer",
+      "status": "low"
+    },
+    "HEAVILY_PLAYED": {
+      "history_from": null,
+      "last_sale": null,
+      "price": null,
+      "sales_30d": 0,
+      "sales_30d_by_source": {},
+      "source": null,
+      "status": "none"
+    },
+    "LIGHTLY_PLAYED": {
+      "history_from": "2026-09-29",
+      "last_sale": {
+        "count": 1,
+        "date": "2026-12-02",
+        "high": 135,
+        "low": 135,
+        "source": "TCGplayer"
+      },
+      "price": 128.32,
+      "sales_30d": 37,
+      "sales_30d_by_source": {
+        "TCGplayer": 37
+      },
+      "source": "TCGplayer",
+      "status": "ok"
+    },
+    "MODERATELY_PLAYED": {
+      "history_from": "2026-10-21",
+      "last_sale": {
+        "count": 1,
+        "date": "2026-10-22",
+        "high": 169.99,
+        "low": 169.99,
+        "source": "TCGplayer"
+      },
+      "price": null,
+      "sales_30d": 0,
+      "sales_30d_by_source": {},
+      "source": null,
+      "status": "none"
+    },
+    "NEAR_MINT": {
+      "history_from": "2026-11-03",
+      "last_sale": {
+        "count": 9,
+        "date": "2026-12-02",
+        "high": 160.99,
+        "low": 110.64,
+        "source": "eBay"
+      },
+      "price": 151.81,
+      "sales_30d": 1133,
+      "sales_30d_by_source": {
+        "TCGplayer": 1133,
+        "eBay": 309
+      },
+      "source": "TCGplayer",
+      "status": "ok"
+    }
+  },
+  "counts_available": true,
+  "fetched_at": "2026-12-03T07:07:24+00:00",
+  "graded": [
+    {
+      "approx": true,
+      "company": "PSA",
+      "grade": "10",
+      "key": "PSA_10",
+      "last_price": 419.325,
+      "last_sold": "2026-12-01",
+      "price": 419.325,
+      "sales_ever": 421,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "PSA",
+      "grade": "9",
+      "key": "PSA_9",
+      "last_price": 151.25,
+      "last_sold": "2026-11-30",
+      "price": 151.25,
+      "sales_ever": 36,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "PSA",
+      "grade": "8",
+      "key": "PSA_8",
+      "last_price": 180,
+      "last_sold": "2026-11-23",
+      "price": 180,
+      "sales_ever": 5,
+      "source": "eBay",
+      "status": "low"
+    },
+    {
+      "approx": true,
+      "company": "PSA",
+      "grade": "7",
+      "key": "PSA_7",
+      "last_price": 133.5,
+      "last_sold": "2026-11-29",
+      "price": 133.5,
+      "sales_ever": 1,
+      "source": "eBay",
+      "status": "low"
+    },
+    {
+      "approx": true,
+      "company": "CGC",
+      "grade": "10",
+      "key": "CGC_10",
+      "last_price": 202.5,
+      "last_sold": "2026-12-01",
+      "price": 202.5,
+      "sales_ever": 64,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "CGC",
+      "grade": "9.5",
+      "key": "CGC_9_5",
+      "last_price": 380,
+      "last_sold": "2026-10-02",
+      "price": null,
+      "sales_ever": 1,
+      "source": "eBay",
+      "status": "none"
+    },
+    {
+      "approx": true,
+      "company": "CGC",
+      "grade": "9",
+      "key": "CGC_9",
+      "last_price": 150,
+      "last_sold": "2026-11-09",
+      "price": 150,
+      "sales_ever": 5,
+      "source": "eBay",
+      "status": "low"
+    },
+    {
+      "approx": true,
+      "company": "BGS",
+      "grade": "10",
+      "key": "BGS_10",
+      "last_price": 600,
+      "last_sold": "2026-12-02",
+      "price": 600,
+      "sales_ever": 63,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "BGS",
+      "grade": "9.5",
+      "key": "BGS_9_5",
+      "last_price": 299.99,
+      "last_sold": "2026-12-02",
+      "price": 299.99,
+      "sales_ever": 53,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "TAG",
+      "grade": "10",
+      "key": "TAG_10",
+      "last_price": 390.33334,
+      "last_sold": "2026-12-02",
+      "price": 390.33334,
+      "sales_ever": 82,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "TAG",
+      "grade": "9",
+      "key": "TAG_9",
+      "last_price": 124,
+      "last_sold": "2026-11-24",
+      "price": 124,
+      "sales_ever": 9,
+      "source": "eBay",
+      "status": "low"
+    },
+    {
+      "approx": true,
+      "company": "TAG",
+      "grade": "8.5",
+      "key": "TAG_8_5",
+      "last_price": 157.5,
+      "last_sold": "2026-11-09",
+      "price": 157.5,
+      "sales_ever": 1,
+      "source": "eBay",
+      "status": "low"
+    },
+    {
+      "approx": true,
+      "company": "ACE",
+      "grade": "10",
+      "key": "ACE_10",
+      "last_price": 208.26334,
+      "last_sold": "2026-12-02",
+      "price": 208.26334,
+      "sales_ever": 44,
+      "source": "eBay",
+      "status": "ok"
+    },
+    {
+      "approx": true,
+      "company": "ACE",
+      "grade": "9",
+      "key": "ACE_9",
+      "last_price": 198.05,
+      "last_sold": "2026-10-25",
+      "price": null,
+      "sales_ever": 7,
+      "source": "eBay",
+      "status": "none"
+    }
+  ],
+  "low_data_below": 10,
+  "price": 151.81,
+  "prices": {
+    "DAMAGED": 142.05,
+    "HEAVILY_PLAYED": null,
+    "LIGHTLY_PLAYED": 128.32,
+    "MODERATELY_PLAYED": null,
+    "NEAR_MINT": 151.81
+  },
+  "sales": [
+    {
+      "date": "2026-12-02",
+      "high": 160.99,
+      "low": 110.64,
+      "sale_count": 9,
+      "source": "ebay"
+    },
+    {
+      "date": "2026-12-02",
+      "high": 162,
+      "low": 140.01,
+      "sale_count": 42,
+      "source": "tcgplayer"
+    },
+    {
+      "date": "2026-12-01",
+      "high": 179.99,
+      "low": 115.74,
+      "sale_count": 24,
+      "source": "ebay"
+    },
+    {
+      "date": "2026-12-01",
+      "high": 161.75,
+      "low": 135.31,
+      "sale_count": 25,
+      "source": "tcgplayer"
+    },
+    {
+      "date": "2026-11-30",
+      "high": 179.99,
+      "low": 146,
+      "sale_count": 48,
+      "source": "tcgplayer"
+    },
+    {
+      "date": "2026-11-30",
+      "high": 151.99,
+      "low": 110,
+      "sale_count": 15,
+      "source": "ebay"
+    },
+    {
+      "date": "2026-11-29",
+      "high": 160,
+      "low": 115.81,
+      "sale_count": 23,
+      "source": "ebay"
+    },
+    {
+      "date": "2026-11-29",
+      "high": 200,
+      "low": 131,
+      "sale_count": 51,
+      "source": "tcgplayer"
+    },
+    {
+      "date": "2026-11-28",
+      "high": 180,
+      "low": 109.95,
+      "sale_count": 68,
+      "source": "tcgplayer"
+    },
+    {
+      "date": "2026-11-28",
+      "high": 140,
+      "low": 110,
+      "sale_count": 12,
+      "source": "ebay"
+    }
+  ],
+  "window_days": 30
+}

@@ -42,6 +42,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import requests                                                         # noqa: E402
 from common import db_connect, fit_discord, load_env, redact, send_discord   # noqa: E402
 from runlog import Run, data_dir, write_json_atomic                    # noqa: E402
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root
+import pt_alert  # noqa: E402
 
 AGENT = "price_doctor"
 PLAYED = ["LIGHTLY_PLAYED", "MODERATELY_PLAYED", "HEAVILY_PLAYED", "DAMAGED"]
@@ -179,6 +181,7 @@ class PokeTrace:
                 if attempt == 2:
                     return None, type(e).__name__
                 continue
+            pt_alert.note(r)
             self.used += 1
             rem = r.headers.get("x-ratelimit-remaining")
             if rem and str(rem).isdigit():

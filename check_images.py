@@ -74,4 +74,5 @@ def main():
     conn.close()
 
 if __name__ == "__main__":
+    os.umask(0o077)    # files this job writes are readable by their owner only
     main()

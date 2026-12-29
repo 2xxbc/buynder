@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import EmptyState from '../components/EmptyState'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../config'
 import CardImage from '../components/CardImage'
@@ -48,6 +49,7 @@ function Watchlist() {
   // The card itself is kept: the collection entry points at it.
   async function move(e) {
     e.preventDefault()
+    if (busy) return
     setBusy(true)
     setError('')
     try {
@@ -81,12 +83,9 @@ function Watchlist() {
       {loading ? (
         <div className="h-64 rounded-panel shimmer" aria-hidden="true" />
       ) : cards.length === 0 ? (
-        <div className="glass rounded-panel text-center py-16 px-6">
-          <p className="font-semibold">No cards on your watchlist yet.</p>
-          <p className="text-sm text-chalk-soft mt-1">
-            Search for a card on the <Link to="/" className="font-semibold text-chalk underline underline-offset-2">Market</Link> and hit Add.
-          </p>
-        </div>
+        <EmptyState title="Nothing on your watchlist yet" actions={[{ to: '/', label: 'Search for a card' }, { to: '/scanner', label: 'Scan one' }]}>
+            Cards you watch show up here with today's price. Find one on the Market page and press Add.
+          </EmptyState>
       ) : (
         <ul className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 md:gap-5">
           {cards.map(card => (

@@ -21,6 +21,8 @@ import os
 import sys
 import time
 from datetime import date, datetime, timedelta
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root
+import pt_alert  # noqa: E402
 
 CONDITIONS = ["NEAR_MINT", "LIGHTLY_PLAYED", "MODERATELY_PLAYED", "HEAVILY_PLAYED", "DAMAGED"]
 SHORT = {"LIGHTLY_PLAYED": "LP", "MODERATELY_PLAYED": "MP", "HEAVILY_PLAYED": "HP", "DAMAGED": "DMG"}
@@ -101,6 +103,7 @@ def main():
     checked, remaining = [], None
     for i, c in enumerate(cards, 1):
         r = requests.get(f"https://api.poketrace.com/v1/cards/{c['poketrace_id']}", headers={"X-API-Key": key}, timeout=20)
+        pt_alert.note(r)
         remaining = r.headers.get("x-ratelimit-remaining", remaining)
         detail = (r.json() or {}).get("data") if r.status_code == 200 else None
         checked.append({**c, "detail": detail})

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 
 const DISCORD_USERNAME = '2xxbc'
 
@@ -99,9 +100,17 @@ function Footer() {
           </p>
           <p>
             Price data is provided for informational purposes only and may be delayed or inaccurate.
-            Nothing here is financial advice.
+            Nothing here is financial advice. TCGplayer prices come from the free{' '}
+            <a href="https://tcgcsv.com" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4 hover:no-underline">TCGCSV</a>{' '}
+            service. Thank you, TCGCSV!
           </p>
-          <p>© {new Date().getFullYear()} Buynder. All rights reserved.</p>
+          <p className="flex flex-wrap gap-x-5 gap-y-1">
+            <span>© {new Date().getFullYear()} Buynder. All rights reserved.</span>
+            <Link to="/privacy" className="inline-block py-2 underline underline-offset-4 hover:no-underline">Privacy</Link>
+            <Link to="/terms" className="inline-block py-2 underline underline-offset-4 hover:no-underline">Terms</Link>
+            {/* The header's Settings link (your username) is hidden on phones, so it's here for every screen */}
+            <Link to="/settings" className="inline-block py-2 underline underline-offset-4 hover:no-underline">Settings</Link>
+          </p>
         </div>
       </div>
     </footer>

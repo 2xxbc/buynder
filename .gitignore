@@ -1,4 +1,5 @@
 .env
+venv
 venv/
 __pycache__/
 *.pyc
@@ -34,3 +35,9 @@ deploy/backup/
 # agent run logs, status files and state (ops agents)
 data/
 cache/
+
+# Discord approvals: open requests and the one-shot note
+
+# editor swap files (one can hold a copy of .env while it is open in vim)
+*.swp
+*.swo

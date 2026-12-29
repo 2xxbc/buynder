@@ -1,0 +1,130 @@
+{
+  "cards": [
+    {
+      "card_number": "149/147",
+      "image_url": "https://cdn.poketrace.com/cards/4ec30c79b10f5cea.webp",
+      "name": "Lugia",
+      "poketrace_id": "01a0ab54-47f4-7154-bf18-98f2521a19f5",
+      "price": 150.57,
+      "rarity": "Classic Collection",
+      "sale_count": 2428,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "4/102",
+      "image_url": "https://cdn.poketrace.com/cards/3d2441df29caf946.webp",
+      "name": "Charizard",
+      "poketrace_id": "01a0a877-ed5c-7237-abe5-bba17312db15",
+      "price": 131.6,
+      "rarity": "Classic Collection",
+      "sale_count": 2198,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "203/193",
+      "image_url": "https://cdn.poketrace.com/cards/d81c4b1a9d2f3c68.webp",
+      "name": "Magikarp",
+      "poketrace_id": "01a0ab54-47f4-7154-bf18-b017eba65cb6",
+      "price": 66.36,
+      "rarity": "Classic Collection",
+      "sale_count": 2182,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "94/102",
+      "image_url": "https://cdn.poketrace.com/cards/9505158da6e9900b.webp",
+      "name": "Gengar (Prime)",
+      "poketrace_id": "01a0ab54-47f4-7154-bf18-aae8fafbac5c",
+      "price": 46.39,
+      "rarity": "Classic Collection",
+      "sale_count": 2273,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "33/181",
+      "image_url": "https://cdn.poketrace.com/cards/185e4fd2474dbde5.webp",
+      "name": "Pikachu & Zekrom GX",
+      "poketrace_id": "01a0abe6-c94d-74c3-8359-22302407fcdc",
+      "price": 21.27,
+      "rarity": "Classic Collection",
+      "sale_count": 2352,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "85/124",
+      "image_url": "https://cdn.poketrace.com/cards/da6ac2cb258f1fed.webp",
+      "name": "Rayquaza EX",
+      "poketrace_id": "01a09be6-99a0-716c-9714-885c9906ae70",
+      "price": 18.05,
+      "rarity": "Classic Collection",
+      "sale_count": 2558,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "114/264",
+      "image_url": "https://cdn.poketrace.com/cards/86093e7147c2c2de.webp",
+      "name": "Mew VMAX",
+      "poketrace_id": "01a0a99c-e5ee-7269-aae0-63eb8884fcaa",
+      "price": 16.59,
+      "rarity": "Classic Collection",
+      "sale_count": 2488,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "106/105",
+      "image_url": "https://cdn.poketrace.com/cards/12aac7c26a8729d3.webp",
+      "name": "Shining Celebi",
+      "poketrace_id": "01a0aac1-d0b7-7359-90e1-e993f294c71f",
+      "price": 16.1,
+      "rarity": "Classic Collection",
+      "sale_count": 2708,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "99/102",
+      "image_url": "https://cdn.poketrace.com/cards/a6b7283ef917fca7.webp",
+      "name": "Darkrai & Cresselia Legend (Top)",
+      "poketrace_id": "01a0aa2f-53a4-7466-9db2-a3b8dcf4fcfd",
+      "price": 15.19,
+      "rarity": "Classic Collection",
+      "sale_count": 2762,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "58/102",
+      "image_url": "https://cdn.poketrace.com/cards/1f21facc578009f7.webp",
+      "name": "Pikachu",
+      "poketrace_id": "01a0aac1-d0b7-7359-90e1-dd0ef8622b8b",
+      "price": 14.94,
+      "rarity": "Classic Collection",
+      "sale_count": 3213,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "100/102",
+      "image_url": "https://cdn.poketrace.com/cards/02e327a991cf4700.webp",
+      "name": "Darkrai & Cresselia Legend (Bottom)",
+      "poketrace_id": "01a0a99c-e5ee-7269-aae0-5eb7f1b52ff7",
+      "price": 13.73,
+      "rarity": "Classic Collection",
+      "sale_count": 2712,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    },
+    {
+      "card_number": "101/101",
+      "image_url": "https://cdn.poketrace.com/cards/58512e8d76fbb568.webp",
+      "name": "N (Supporter)",
+      "poketrace_id": "01a18ea2-609b-70aa-a990-54b735152f60",
+      "price": 9.76,
+      "rarity": "Classic Collection",
+      "sale_count": 2159,
+      "set_name": "ME: 30th Celebration Classic Collection"
+    }
+  ],
+  "set": {
+    "featured": true,
+    "name": "ME: 30th Celebration Classic Collection",
+    "release_date": null,
+    "slug": "me-30th-celebration-classic-collection"
+  }
+}

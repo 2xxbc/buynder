@@ -43,6 +43,9 @@ cd "$REPO"                                         # back to the repo root
 # ---- 4. Restart the live services ----
 
 sudo systemctl restart buynder-api buynder-web     # api = Flask/gunicorn (picks up app.py changes); web = serves frontend/dist
+# ops = the LAN status board on 5190 (re-reads the server's LAN subnet at startup). Its own line, and -n
+# ("never ask for a password"): if sudo isn't allowed to restart it, warn and carry on instead of stopping the deploy.
+sudo -n systemctl restart buynder-ops || echo "WARN: couldn't restart buynder-ops (run: sudo systemctl restart buynder-ops)"
 echo "Services restarted. Waiting 3 seconds for them to start..."
 sleep 3                                            # give gunicorn and the web server a moment to start listening
 
@@ -66,6 +69,7 @@ echo "Health checks:"
 check "API (local)"   "http://localhost:5050/"           # the Flask root route answers "PokeMarket backend is running!"
 check "API (public)"  "https://api.buyndermarket.com/"   # same API, through the Cloudflare tunnel
 check "Site (public)" "https://buyndermarket.com/"       # the React site, through the tunnel
+check "Ops board (local)" "http://localhost:5190/api/status"   # LAN status board (answers 403 to the outside world)
 
 # ---- 6. How to undo ----
 
@@ -88,11 +92,11 @@ echo "Deployed $TAG."
 echo "To roll back to $PREV:"
 echo "  git checkout $PREV                       # put the old files in place (detached HEAD, that's fine)"
 echo "  (cd frontend && npm ci && npm run build) # rebuild the old frontend"
-echo "  sudo systemctl restart buynder-api buynder-web"
+echo "  sudo systemctl restart buynder-api buynder-web buynder-ops"
 echo "  git checkout master                      # come back to master (dist/ keeps the old build until the next deploy)"
 
 if [ "$FAILED" = "1" ]; then                       # make the whole script report failure if any check failed
   echo
-  echo "Something FAILED. Look at: journalctl -u buynder-api -n 50   (and buynder-web)"
+  echo "Something FAILED. Look at: journalctl -u buynder-api -n 50   (and buynder-web, buynder-ops)"
   exit 1
 fi

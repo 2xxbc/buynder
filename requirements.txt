@@ -8,7 +8,7 @@ bcrypt==5.0.0
 mysql-connector-python==9.6.0
 python-dotenv==1.2.2
 requests==2.33.1
-pillow==12.2.0
+pillow==13.0.0
 pytesseract==0.3.13
 
 # Ops agents (agents/): only the summaries use it

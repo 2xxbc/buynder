@@ -16,6 +16,7 @@ import time
 import mysql.connector
 import requests
 from dotenv import load_dotenv
+import pt_alert
 
 load_dotenv()
 
@@ -39,7 +40,9 @@ headers = {"X-API-Key": API_KEY}
 
 def call(path, params=None):
     time.sleep(2.5)  # respect the 1-per-2s burst limit
-    return requests.get(f"{BASE}{path}", headers=headers, params=params, timeout=15)
+    r = requests.get(f"{BASE}{path}", headers=headers, params=params, timeout=15)
+    pt_alert.note(r)
+    return r
 
 
 def normalize_set_name(name):

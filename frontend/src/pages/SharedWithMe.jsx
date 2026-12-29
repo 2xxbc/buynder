@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { momentDate } from '../components/moment'
 import { Link } from 'react-router-dom'
 import { apiFetch } from '../config'
 import { LinkCopy } from '../components/ShareManager'
@@ -53,23 +54,28 @@ function MyShareRow({ share }) {
         <div className="border-t border-chalk/10 px-4 sm:px-5 py-3">
           {loading ? (
             <p className="text-sm text-chalk-soft">Loading…</p>
-          ) : !viewers || viewers.total === 0 ? (
+          ) : !viewers || (!viewers.viewers?.length && !viewers.guests?.count) ? (
             <p className="text-sm text-chalk-soft">Nobody has opened this link yet.</p>
           ) : (
             <>
-              <ul className="space-y-2">
-                {viewers.viewers.map((v, i) => (
-                  <li key={i} className="flex items-center gap-2.5">
-                    <Initial name={v.username} size="w-7 h-7 text-xs" />
-                    <span className="text-sm font-semibold truncate">{v.username}</span>
-                    <span className="text-xs text-chalk-soft ml-auto shrink-0">
-                      {new Date(v.first_opened).toLocaleDateString()}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-              {viewers.total > 10 && (
-                <p className="text-xs text-chalk-soft mt-3">Showing 10 of {viewers.total} people with access.</p>
+              {viewers.viewers?.length > 0 && (
+                <ul className="space-y-2">
+                  {viewers.viewers.map((v, i) => (
+                    <li key={i} className="flex items-center gap-2.5">
+                      <Initial name={v.username} size="w-7 h-7 text-xs" />
+                      <span className="text-sm font-semibold truncate">{v.username}</span>
+                      <span className="text-xs text-chalk-soft ml-auto shrink-0">
+                        {momentDate(v.first_opened)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+              {viewers.guests?.count > 0 && (
+                <p className={`text-sm text-chalk-soft ${viewers.viewers?.length ? 'mt-3' : ''}`} data-testid="guest-count">
+                  {viewers.guests.count} {viewers.guests.count === 1 ? 'guest' : 'guests'} without an account {viewers.guests.count === 1 ? 'has' : 'have'} opened this link
+                  {viewers.guests.views > viewers.guests.count ? ` (${viewers.guests.views} views)` : ''}.
+                </p>
               )}
             </>
           )}
@@ -82,13 +88,17 @@ function MyShareRow({ share }) {
 function SharedWithMe() {
   const [shares, setShares] = useState([])
   const [myShares, setMyShares] = useState([])
+  const [friends, setFriends] = useState([])
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
     Promise.all([
       apiFetch('/shared-with-me').then(r => r.json()).catch(() => ({})),
       apiFetch('/my-shares').then(r => r.json()).catch(() => ({})),
-    ]).then(([incoming, outgoing]) => {
+      // Friends who turned on sharing. The server already hides anything a friend kept private.
+      apiFetch('/friends').then(r => r.json()).catch(() => ({})),
+    ]).then(([incoming, outgoing, friendData]) => {
+      setFriends((friendData.friends || []).filter(f => f.shares_collection || f.shares_watchlist))
       setShares(incoming.shares || [])
       setMyShares((outgoing.shares || []).filter(s => s.active))
       setLoading(false)
@@ -104,7 +114,33 @@ function SharedWithMe() {
 
       {/* Incoming */}
       <h2 className="font-display text-xl font-semibold mb-4">Shared with me</h2>
+      {friends.length > 0 && (
+        <>
+          <h3 className="text-sm font-semibold text-chalk-soft mb-3">Friends</h3>
+          <ul className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 mb-8">
+            {friends.map(f => (
+              <li key={f.id}>
+                <Link to={`/friends/${f.id}`}
+                  className="block h-full glass rounded-panel p-5 hover:bg-chalk/10 transition-colors">
+                  <span className="flex items-center gap-3 mb-3">
+                    <Initial name={f.username} />
+                    <span className="min-w-0">
+                      <span className="block font-semibold truncate">{f.username}</span>
+                      <span className="block text-xs text-chalk-soft truncate">
+                        Shares {[f.shares_collection && 'collection', f.shares_watchlist && 'watchlist'].filter(Boolean).join(' and ')}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="block text-sm font-semibold">View their cards →</span>
+                </Link>
+              </li>
+            ))}
+          </ul>
+          {shares.length > 0 && <h3 className="text-sm font-semibold text-chalk-soft mb-3">Share links</h3>}
+        </>
+      )}
       {shares.length === 0 ? (
+        friends.length > 0 ? <div className="mb-12" /> :
         <div className="glass rounded-panel p-8 text-center mb-12">
           <p className="font-semibold">Nothing shared yet</p>
           <p className="text-sm text-chalk-soft mt-1 max-w-sm mx-auto">

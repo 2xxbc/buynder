@@ -85,7 +85,22 @@
   /* The browser draws its own controls (select lists, date pickers, scrollbars) dark too */
   :root { color-scheme: dark; }
 
+  /* Open select lists. The select's own background is a see-through tint (or a light pill), and
+     Chromium/Windows paints the open list from it over white while the text stays chalk. Give every
+     row a solid dark background and chalk text, one rule for every select on the site.
+     Disabled rows use chalk-soft (6.0:1 on stage-raised). */
+  select option, select optgroup {
+    background-color: var(--color-stage-raised);
+    color: var(--color-chalk);
+  }
+  select option:disabled, select optgroup:disabled { color: var(--color-chalk-soft); }
+
+  /* Installed as a home-screen app: never scroll sideways, keep iOS from resizing text on rotate */
+  html { -webkit-text-size-adjust: 100%; }
   body {
+    overflow-x: clip;
+    padding-left: env(safe-area-inset-left);   /* phone turned sideways: clear of the notch */
+    padding-right: env(safe-area-inset-right);
     font-family: var(--font-sans);
     background-color: var(--color-stage); /* no white flash while loading */
     -webkit-font-smoothing: antialiased;

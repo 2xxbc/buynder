@@ -2,97 +2,23 @@ import { useState, useEffect, useId } from 'react'
 import { apiFetch } from '../config'
 import CardImage from '../components/CardImage'
 import Change from '../components/Change'
-import { btn, field, label, money, signedMoney, upDown } from '../components/ui'
-import useDismiss from '../components/useDismiss'
+import { btn, field, fieldBase, label, money, signedMoney, upDown } from '../components/ui'
+import { localToday } from '../components/niceDate'
+import { usePolling } from '../components/usePolling'
+import { tradeDay, tradeDayKey } from '../components/moment'
+import CardSearch from '../components/CardSearch'
+import MoneyInput from '../components/MoneyInput'
+import { readMoney } from '../components/salePrice'
+import { copyText } from '../components/tradeText'
+import { OffersPanel, FriendOfferForm, OFFERS_CHANGED } from '../components/FriendOffers'
 
-// Search box that calls onAdd(card) when a result is picked
-function CardSearch({ onAdd }) {
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState([])
-  const [searching, setSearching] = useState(false)
-  const [open, setOpen] = useState(false)
-  const boxRef = useDismiss(open, () => setOpen(false))
-  const inputId = useId()
-
-  // Short queries clear right away; longer ones search after a pause
-  function onQueryChange(value) {
-    setQuery(value)
-    setOpen(true)
-    if (value.length < 2) { setResults([]); setSearching(false) }
-    else setSearching(true)
-  }
-
-  useEffect(() => {
-    if (query.length < 2) return
-    const timeout = setTimeout(() => {
-      apiFetch(`/poketrace-search/${encodeURIComponent(query)}`)
-        .then(res => res.json())
-        .then(data => { setResults(data.results || []); setSearching(false) })
-        .catch(() => setSearching(false))
-    }, 400)
-    return () => clearTimeout(timeout)
-  }, [query])
-
-  function choose(r) {
-    onAdd({
-      poketrace_id: r.poketrace_id,
-      name: r.name,
-      set_name: r.set_name,
-      image: r.image,
-      display_price: r.display_price,
-    })
-    setQuery('')
-    setResults([])
-  }
-
-  return (
-    <div ref={boxRef} className="relative">
-      <label htmlFor={inputId} className="sr-only">Search a card to add</label>
-      <input
-        id={inputId}
-        type="text"
-        value={query}
-        onChange={e => onQueryChange(e.target.value)}
-        onFocus={() => setOpen(true)}
-        placeholder="Search a card to add…"
-        autoComplete="off"
-        className={`${field} text-sm pr-11`}
-      />
-      {query && (
-        <button type="button" aria-label="Clear search"
-          onClick={() => { onQueryChange(''); document.getElementById(inputId)?.focus() }}
-          className="absolute right-1.5 top-1 w-8 h-8 rounded-full flex items-center justify-center text-chalk-soft hover:text-chalk hover:bg-chalk/5 transition-colors">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5" aria-hidden="true">
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-        </button>
-      )}
-      <p aria-live="polite" className="text-xs text-chalk-soft mt-1 empty:hidden">{searching ? 'Searching…' : ''}</p>
-      {open && results.length > 0 && (
-        <ul className="absolute z-20 left-0 right-0 mt-1 bg-stage-raised border border-chalk/10 rounded-[20px] max-h-64 overflow-y-auto shadow-float p-1">
-          {results.map(r => (
-            <li key={r.poketrace_id}>
-              <button type="button" onClick={() => choose(r)}
-                className="w-full text-left px-2.5 py-2 rounded-[14px] hover:bg-chalk/10 flex items-center gap-2.5">
-                <CardImage src={r.image} alt="" className="w-8" />
-                <span className="flex-1 min-w-0">
-                  <span className="block text-sm font-semibold truncate">{r.name}</span>
-                  <span className="block text-xs text-chalk-soft truncate">{r.set_name}{r.number && ` #${r.number}`}</span>
-                </span>
-                {r.display_price && <span className="text-xs text-chalk-soft tabular-nums">${r.display_price}</span>}
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-    </div>
-  )
-}
-
-// One side of the trade — a list of cards, each with an editable agreed value
-function BundleSide({ title, cards, setCards }) {
+// One side of the trade: a list of cards, each with an editable agreed value (blank = unknown, 0 = typed 0).
+// `owned` (the "gave" side only) is the person's collection: each card given picks WHICH copy leaves it.
+function BundleSide({ title, cards, setCards, owned }) {
+  const uid = useId()
   function addCard(card) {
-    setCards([...cards, { ...card, agreed_value: '' }])
+    const copies = owned ? owned.filter(o => o.poketrace_id === card.poketrace_id) : null
+    setCards([...cards, { ...card, agreed_value: '', copies, collection_id: copies && copies.length === 1 ? copies[0].collection_id : '' }])
   }
   function removeCard(idx) {
     setCards(cards.filter((_, i) => i !== idx))
@@ -100,30 +26,53 @@ function BundleSide({ title, cards, setCards }) {
   function setValue(idx, val) {
     setCards(cards.map((c, i) => i === idx ? { ...c, agreed_value: val } : c))
   }
+  function setCopy(idx, val) {
+    setCards(cards.map((c, i) => i === idx ? { ...c, collection_id: val } : c))
+  }
 
-  const total = cards.reduce((sum, c) => sum + (parseFloat(c.agreed_value) || 0), 0)
+  const total = cards.reduce((sum, c) => sum + (readMoney(c.agreed_value).value ?? 0), 0)
 
   return (
-    <fieldset className="rounded-[20px] border border-chalk/10 bg-chalk/[0.06] p-4 min-w-0">
-      <legend className="font-semibold px-1">{title}</legend>
+    <fieldset className="rounded-[20px] border border-chalk/10 bg-chalk/[0.06] p-3 sm:p-4 min-w-0 h-full">
+      {/* the group label for screen readers; the title people see sits inside the box, above the search field */}
+      <legend className="sr-only">{title}</legend>
+      <p aria-hidden="true" className="font-semibold mb-2">{title}</p>
       <CardSearch onAdd={addCard} />
       <ul className="mt-3 space-y-2">
         {cards.length === 0 && <li className="text-sm text-chalk-soft">No cards added yet.</li>}
         {cards.map((c, idx) => (
-          <li key={idx} className="flex items-center gap-2.5 bg-chalk/[0.06] rounded-[14px] p-2">
-            <CardImage src={c.image} alt="" className="w-8" />
-            <div className="flex-1 min-w-0">
-              <p className="text-sm font-semibold truncate">{c.name}</p>
-              <p className="text-xs text-chalk-soft truncate">Market {c.display_price ? `$${c.display_price}` : '—'}</p>
+          <li key={idx} className="@container bg-chalk/[0.06] rounded-[14px] p-2">
+            {/* picture | name | value | x in one row; when the box is too narrow only the value drops below the name */}
+            <div className="grid items-center gap-x-2 gap-y-2 grid-cols-[2rem_minmax(0,1fr)_2rem] @min-[16.5rem]:grid-cols-[2rem_minmax(0,1fr)_5.5rem_2rem]">
+              <CardImage src={c.image} alt="" className="w-8" />
+              <div className="min-w-0">
+                <p className="text-sm font-semibold break-words">{c.name}</p>
+                <p className="text-xs text-chalk-soft truncate">Market {c.display_price ? `$${c.display_price}` : '—'}</p>
+              </div>
+              <MoneyInput note={false} placeholder="Value $" value={c.agreed_value} word="value"
+                aria-label={`Agreed value for ${c.name}`}
+                onChange={e => setValue(idx, e.target.value)}
+                className={`${fieldBase} min-w-0 w-full text-sm px-2 py-1.5 col-start-2 col-span-2 row-start-2 @min-[16.5rem]:col-start-3 @min-[16.5rem]:col-span-1 @min-[16.5rem]:row-start-1`} />
+              <button type="button" onClick={() => removeCard(idx)} aria-label={`Remove ${c.name}`}
+                className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-chalk-soft hover:text-down-bright hover:bg-down-bright/10 transition-colors col-start-3 row-start-1 @min-[16.5rem]:col-start-4">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+              </button>
             </div>
-            <input type="number" placeholder="Value $" value={c.agreed_value}
-              aria-label={`Agreed value for ${c.name}`}
-              onChange={e => setValue(idx, e.target.value)}
-              className={`${field} w-24 text-sm px-2.5 py-1.5`} />
-            <button type="button" onClick={() => removeCard(idx)} aria-label={`Remove ${c.name}`}
-              className="w-8 h-8 shrink-0 rounded-full flex items-center justify-center text-chalk-soft hover:text-down-bright hover:bg-down-bright/10 transition-colors">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" className="w-3.5 h-3.5" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
-            </button>
+            {c.copies && (
+              c.copies.length === 0 ? (
+                <p className="text-xs text-chalk-soft mt-2" data-testid="not-owned">You do not own this card, so nothing will be taken out of your collection for it.</p>
+              ) : c.copies.length === 1 ? (
+                <p className="text-xs text-chalk-soft mt-2">This copy leaves your collection: {copyText(c.copies[0])}.</p>
+              ) : (
+                <div className="mt-2">
+                  <label className="block text-xs font-semibold text-chalk-soft mb-1" htmlFor={`copy-${uid}-${idx}`}>Which copy did you give?</label>
+                  <select id={`copy-${uid}-${idx}`} value={c.collection_id} onChange={e => setCopy(idx, e.target.value)} className={`${fieldBase} w-full text-sm px-2.5 py-1.5`} data-testid="copy-picker">
+                    <option value="">Pick a copy…</option>
+                    {c.copies.map(o => <option key={o.collection_id} value={o.collection_id}>{copyText(o)}</option>)}
+                  </select>
+                </div>
+              )
+            )}
           </li>
         ))}
       </ul>
@@ -138,9 +87,10 @@ function TradeSide({ title, total, cards }) {
   return (
     <div>
       <h3 className="text-sm font-semibold mb-2">
-        {title} <span className="font-normal text-chalk-soft">market {total != null ? money(total) : '—'}</span>
+        {title} <span className="font-normal text-chalk-soft">market {cards.length === 0 ? money(0) : total != null ? money(total) : '—'}</span>
       </h3>
       <ul>
+        {cards.length === 0 && <li className="text-sm text-chalk-soft py-1.5 border-t border-chalk/10">Nothing</li>}
         {cards.map((c, i) => (
           <li key={i} className="flex flex-wrap justify-between gap-x-3 text-sm py-1.5 border-t border-chalk/10">
             <span className="min-w-0 break-words">{c.name}</span>
@@ -152,6 +102,9 @@ function TradeSide({ title, total, cards }) {
   )
 }
 
+// Newest first by the day THIS visitor sees (an accepted offer shows the visitor's own day), then by id; hand-typed dates stay as typed
+const sortTrades = list => [...list].sort((a, b) => tradeDayKey(b).localeCompare(tradeDayKey(a)) || b.id - a.id)
+
 function Trades() {
   const [trades, setTrades] = useState([])
   const [loading, setLoading] = useState(true)
@@ -162,20 +115,43 @@ function Trades() {
   const [gotCards, setGotCards] = useState([])
   const [cashDirection, setCashDirection] = useState('none')
   const [cashAmount, setCashAmount] = useState('')
-  const [tradeDate, setTradeDate] = useState(new Date().toISOString().slice(0, 10))
+  const [tradeDate, setTradeDate] = useState(() => localToday())
+  const [owned, setOwned] = useState([])
   const [notes, setNotes] = useState('')
+  const [mode, setMode] = useState('me')                 // 'me' = just record it; 'friend' = send an offer
+  const [offers, setOffers] = useState([])
+  const [offersAvailable, setOffersAvailable] = useState(false)
 
   function loadTrades() {
     apiFetch('/trades')
       .then(res => res.json())
-      .then(data => { setTrades(data.trades || []); setLoading(false) })
+      .then(data => { setTrades(sortTrades(data.trades || [])); setLoading(false) })
       .catch(() => setLoading(false))
   }
 
-  useEffect(() => { loadTrades() }, [])
+  function loadOffers() {
+    apiFetch('/trade-offers').then(r => r.ok ? r.json() : null)
+      .then(d => { setOffersAvailable(Boolean(d?.available)); setOffers(d?.offers || []) })
+      .catch(() => {})                       // a failed check keeps what is on screen; the next one tries again
+  }
+  // answering an offer can add a trade to my list, so reload both
+  function reloadAll() { loadOffers(); loadTrades() }
+
+  useEffect(() => { loadTrades(); loadOffers() }, [])
+
+  // The friend answers on their own phone: while an offer of mine is waiting, check again when the page comes back into view and about every 30 seconds (only while it is visible).
+  // Only the lists are replaced; the form, a picked copy and what is typed are separate state and stay as they are.
+  const anyOpen = offers.some(o => o.status === 'open')
+  usePolling(() => { reloadAll(); window.dispatchEvent(new Event(OFFERS_CHANGED)) }, anyOpen)
+
+  // my collection, so each card I give can say which copy leaves it (reloaded each time the form opens)
+  useEffect(() => {
+    if (!showForm) return
+    apiFetch('/collection').then(r => r.json()).then(d => setOwned(Array.isArray(d) ? d : (d.items || []))).catch(() => setOwned([]))
+  }, [showForm])
 
   async function ensureCard(card) {
-    const res = await apiFetch(`/save-card-poketrace/${encodeURIComponent(card.poketrace_id)}?watchlist=0`)
+    const res = await apiFetch(`/save-card-poketrace/${encodeURIComponent(card.poketrace_id)}?watchlist=0`, { method: 'POST' })
     const data = await res.json()
     return data.product_id || null
   }
@@ -183,26 +159,40 @@ function Trades() {
   function resetForm() {
     setGaveCards([]); setGotCards([])
     setCashDirection('none'); setCashAmount('')
-    setTradeDate(new Date().toISOString().slice(0, 10)); setNotes('')
+    setTradeDate(localToday()); setNotes('')
   }
 
   async function submitTrade() {
-    if (gaveCards.length === 0 || gotCards.length === 0) {
-      alert('Add at least one card on each side.')
+    if (gaveCards.length === 0 && gotCards.length === 0) {
+      alert('Add at least one card, on either side. (A gift, or a card sold for cash, needs cards on one side only.)')
       return
     }
+    // Every amount is read by the one money rule BEFORE anything is saved: 1,250 is 1250, 12,5 is 12.50, something unreadable is refused with its card named.
+    for (const c of [...gaveCards, ...gotCards]) {
+      if (String(c.agreed_value ?? '').trim() === '') continue
+      const r = readMoney(c.agreed_value, { word: 'value' })
+      if (r.error) { alert(`${c.name}: ${r.error}`); return }
+    }
+    const cash = String(cashAmount ?? '').trim() === '' ? { value: 0 } : readMoney(cashAmount, { word: 'cash amount' })
+    if (cash.error && cashDirection !== 'none') { alert(cash.error); return }
     setSaving(true)
     try {
       // Save every card into our system to get product_ids
+      const value = c => (String(c.agreed_value ?? '').trim() === '' ? null : readMoney(c.agreed_value).value)   // blank = unknown, a typed 0 stays 0 (checked above, before anything is saved)
       const gavePayload = []
       for (const c of gaveCards) {
+        if (c.copies && c.copies.length > 1 && !c.collection_id) {
+          alert(`Pick which copy of ${c.name} you gave.`)
+          setSaving(false)
+          return
+        }
         const pid = await ensureCard(c)
-        gavePayload.push({ product_id: pid, name: c.name, agreed_value: parseFloat(c.agreed_value) || 0 })
+        gavePayload.push({ product_id: pid, name: c.name, agreed_value: value(c), collection_id: c.collection_id ? Number(c.collection_id) : null })
       }
       const gotPayload = []
       for (const c of gotCards) {
         const pid = await ensureCard(c)
-        gotPayload.push({ product_id: pid, name: c.name, agreed_value: parseFloat(c.agreed_value) || 0 })
+        gotPayload.push({ product_id: pid, name: c.name, agreed_value: value(c) })
       }
 
       const res = await apiFetch('/log-trade', {
@@ -210,7 +200,7 @@ function Trades() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           trade_date: tradeDate,
-          cash_amount: parseFloat(cashAmount) || 0,
+          cash_amount: cash.value ?? 0,
           cash_direction: cashDirection,
           notes,
           gave: gavePayload,
@@ -219,22 +209,28 @@ function Trades() {
       })
       const data = await res.json()
       if (data.success) {
+        if (data.not_removed?.length) alert(`Saved. These cards were not in your collection, so nothing was taken out for them: ${data.not_removed.join(', ')}.`)
         setShowForm(false)
         resetForm()
         loadTrades()
       } else {
-        alert(data.error || 'Failed to log trade')
+        alert(data.error || 'The trade was not saved. Please check the form and try again.')
       }
     } catch {
-      alert('Something went wrong saving the trade.')
+      alert('The trade was not saved. Check your connection and try again; your cards are unchanged.')
     } finally {
       setSaving(false)
     }
   }
 
   function deleteTrade(id) {
-    if (!confirm('Delete this trade record?')) return
-    apiFetch(`/delete-trade/${id}`, { method: 'DELETE' }).then(() => loadTrades())
+    if (!confirm('Delete this trade record? Your collection will NOT change: cards you gave stay out of it and cards you received stay in it. Fix those in My cards if needed.')) return
+    apiFetch(`/delete-trade/${id}`, { method: 'DELETE' })
+      .then(res => {
+        if (!res.ok && res.status !== 404) throw new Error()      // 404: already deleted somewhere else, so just refresh
+        loadTrades()
+      })
+      .catch(() => alert('Could not delete that trade. Check your connection and try again.'))
   }
 
   return (
@@ -251,8 +247,19 @@ function Trades() {
       {showForm && (
         <section aria-labelledby="log-trade-heading" className="glass rounded-panel p-5 sm:p-6 mb-10">
           <h2 id="log-trade-heading" className="font-display text-xl font-semibold mb-4">Log a trade</h2>
+          {offersAvailable && (
+            <div role="group" aria-label="Who is the trade with?" className="inline-flex gap-1 p-1 rounded-full bg-chalk/[0.06] mb-5">
+              {[['me', 'Just me'], ['friend', 'With a friend']].map(([v, text]) => (
+                <button key={v} type="button" aria-pressed={mode === v} onClick={() => setMode(v)}
+                  className={`px-4 py-2 rounded-full text-sm font-semibold transition-colors ${mode === v ? 'bg-chalk text-stage' : 'text-chalk-soft hover:text-chalk'}`}>{text}</button>
+              ))}
+            </div>
+          )}
+          {offersAvailable && mode === 'friend' ? (
+            <FriendOfferForm owned={owned} onSent={() => { setShowForm(false); setMode('me'); loadOffers() }} />
+          ) : (<>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-5">
-            <BundleSide title="Cards you gave away" cards={gaveCards} setCards={setGaveCards} />
+            <BundleSide title="Cards you gave away" cards={gaveCards} setCards={setGaveCards} owned={owned} />
             <BundleSide title="Cards you received" cards={gotCards} setCards={setGotCards} />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -260,15 +267,17 @@ function Trades() {
               <label htmlFor="trade-cash" className={label}>Cash involved?</label>
               <div className="flex gap-2">
                 <select id="trade-cash" value={cashDirection} onChange={e => setCashDirection(e.target.value)}
-                  className={`${field} w-auto`}>
+                  className={`${fieldBase} w-auto shrink-0`}>
                   <option value="none">No cash</option>
                   <option value="paid">I paid cash</option>
                   <option value="received">I got cash</option>
                 </select>
-                <input type="number" placeholder="0.00" value={cashAmount} aria-label="Cash amount"
-                  disabled={cashDirection === 'none'}
-                  onChange={e => setCashAmount(e.target.value)}
-                  className={`${field} flex-1 min-w-0 disabled:opacity-40`} />
+                <div className="flex-1 min-w-[6rem]">
+                  <MoneyInput placeholder="0.00" value={cashAmount} aria-label="Cash amount" word="cash amount"
+                    disabled={cashDirection === 'none'}
+                    onChange={e => setCashAmount(e.target.value)}
+                    className={`${fieldBase} w-full disabled:opacity-40`} />
+                </div>
               </div>
             </div>
             <div>
@@ -284,8 +293,11 @@ function Trades() {
           <button type="button" onClick={submitTrade} disabled={saving} className={`${btn.primary} mt-6 w-full sm:w-auto`}>
             {saving ? 'Saving…' : 'Save trade'}
           </button>
+          </>)}
         </section>
       )}
+
+      {offersAvailable && <OffersPanel offers={offers} reload={reloadAll} />}
 
       {loading ? (
         <div className="h-48 rounded-panel shimmer" aria-hidden="true" />
@@ -299,7 +311,7 @@ function Trades() {
           {trades.map(t => (
             <li key={t.id} className="glass rounded-panel p-5 sm:p-6">
               <div className="flex items-start justify-between gap-4 mb-4">
-                <p className="text-sm text-chalk-soft">{new Date(t.trade_date).toLocaleDateString()}</p>
+                <p className="text-sm text-chalk-soft">{tradeDay(t)}</p>
                 <div className="flex items-start gap-4">
                   <div className="text-right">
                     {t.pct_now == null

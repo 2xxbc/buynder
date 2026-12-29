@@ -10,6 +10,7 @@ import requests
 
 MODEL = "claude-haiku-5-5"
 MAX_API_CALLS = 5          # per run, across all summaries
+os.umask(0o077)    # files this job writes are readable by their owner only
 SECRET_VARS = ("ANTHROPIC_API_KEY", "OPS_DISCORD_WEBHOOK", "DB_PASSWORD", "DISCORD_WEBHOOK_URL", "POKETRACE_API_KEY")
 
 

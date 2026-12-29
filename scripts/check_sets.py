@@ -15,6 +15,8 @@ import json, os, sys, time
 import requests
 import mysql.connector
 from dotenv import load_dotenv
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root
+import pt_alert  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 load_dotenv(os.path.expanduser("~/pokemarket/.env"))
@@ -30,6 +32,7 @@ while True:
     if cursor_token:
         params["cursor"] = cursor_token
     r = requests.get("https://api.poketrace.com/v1/sets", headers={"X-API-Key": KEY}, params=params, timeout=60)
+    pt_alert.note(r)
     requests_used += 1
     remaining = r.headers.get("x-ratelimit-remaining")
     if r.status_code != 200:

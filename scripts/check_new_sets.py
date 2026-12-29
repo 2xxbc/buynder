@@ -15,6 +15,8 @@ import json, os, sys, time
 import requests
 import mysql.connector
 from dotenv import load_dotenv
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))  # the repo root
+import pt_alert  # noqa: E402
 
 load_dotenv(os.path.expanduser("~/pokemarket/.env"))
 KEY = os.getenv("POKETRACE_API_KEY")
@@ -31,6 +33,7 @@ def get(path, params):
     if used >= MAX_REQUESTS:
         sys.exit(f"Stopped at {used} PokeTrace requests (limit {MAX_REQUESTS}).")
     r = requests.get("https://api.poketrace.com/v1" + path, headers=H, params=params, timeout=60)
+    pt_alert.note(r)
     used += 1
     remaining = r.headers.get("x-ratelimit-remaining")
     time.sleep(0.3)

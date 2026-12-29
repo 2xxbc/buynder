@@ -4,8 +4,8 @@
 me-30th-celebration-classic-collection   # ME: 30th Celebration Classic Collection, 59 cards (the home page's featured set).
                                          # 18 name+number matches are Classic Collection reprints of old cards (0 ID matches), not duplicates.
 
-# Not yet: recheck weekly (check_new_sets.py) and uncomment once real cards show up.
-# me06-delta-reign                       # ME06: Delta Reign: only sealed products so far (booster box, ETB, blisters), no cards
+# Added 2026-12-04 once real cards showed up. Still sealed-only: me07-flowing-fists (9 items); recheck weekly.
+me06-delta-reign                         # ME06: Delta Reign: real cards now (2026-12-04): Mega Malamar ex, Mega Golisopod ex and more.
 
 # Left out on purpose:
 #   duplicates of sets we track: ex-ruby-and-sapphire, ex-firered-and-leafgreen

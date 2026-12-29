@@ -15,20 +15,25 @@
     --display: "Unbounded", system-ui, sans-serif; --sans: "Manrope", system-ui, sans-serif;
   }
   * { box-sizing: border-box; }
-  html, body { margin: 0; }
+  html, body { margin: 0; height: 100%; }
+  /* One screen, never scrolling: the page is exactly the window's height and everything scales from ONE size.
+     The base text size follows the smaller of width and height (a short wide screen like the Pi's 800x480 is
+     limited by its height, a phone by its width), never below 10px or above 26px. Everything else is in em. */
   body {
     background: radial-gradient(120% 80% at 10% 0%, #2a2326 0%, var(--stage) 55%) fixed, var(--stage);
-    color: var(--chalk); font-family: var(--sans); font-size: clamp(15px, 1.05vw, 22px);
-    display: flex; flex-direction: column; min-height: 100vh; padding: clamp(16px, 2.2vw, 44px); gap: clamp(14px, 1.6vw, 28px);
+    color: var(--chalk); font-family: var(--sans); font-size: clamp(10px, min(1.05vw, 1.9vh), 26px);
+    display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden;
+    padding: clamp(8px, min(2vw, 2.6vh), 44px); gap: clamp(6px, min(1.3vw, 1.7vh), 28px);
   }
   .num { font-variant-numeric: tabular-nums; }
+  small { font-size: max(10px, .85em); }   /* browsers shrink <small> to ~83%: keep it readable on small screens */
   body > * { min-width: 0; max-width: 100%; }            /* the wide ticker must never widen the page */
-  header { display: flex; align-items: center; gap: 1.2em; flex-wrap: wrap; }
-  h1 { font-family: var(--display); font-weight: 600; font-size: clamp(26px, 2.6vw, 54px); margin: 0; letter-spacing: -0.02em; }
+  header { display: flex; align-items: center; gap: .4em 1.2em; flex-wrap: wrap; flex: none; }
+  h1 { font-family: var(--display); font-weight: 600; font-size: 2.3em; margin: 0; letter-spacing: -0.02em; }
   .overall { display: inline-flex; align-items: center; gap: .55em; padding: .45em 1em; border-radius: 999px;
              background: var(--raised); border: 1px solid var(--line); font-weight: 700; font-size: 1.1em; }
   .clock { margin-left: auto; text-align: right; color: var(--chalk-soft); }
-  .clock b { display: block; font-family: var(--display); font-weight: 500; color: var(--chalk); font-size: clamp(22px, 2vw, 42px); }
+  .clock b { display: block; font-family: var(--display); font-weight: 500; color: var(--chalk); font-size: 1.8em; line-height: 1.1; }
 
   .light { width: .85em; height: .85em; border-radius: 50%; flex: none; background: var(--chalk-soft); box-shadow: 0 0 0 4px rgb(255 255 255 / .05); }
   .ok .light, .light.ok { background: var(--up); box-shadow: 0 0 18px rgb(111 211 154 / .55); }
@@ -37,50 +42,57 @@
   .running .light { background: var(--run); box-shadow: 0 0 18px rgb(143 184 255 / .6); animation: pulse 1.4s ease-in-out infinite; }
   @keyframes pulse { 50% { opacity: .35; } }
 
-  #stale { display: none; background: var(--down); color: #1B1719; font-family: var(--display); font-weight: 700;
-           padding: .7em 1.1em; border-radius: 14px; font-size: 1.2em; }
+  #stale { flex: none; display: none; background: var(--down); color: #1B1719; font-family: var(--display); font-weight: 700;
+           padding: .45em 1em; border-radius: 14px; font-size: 1.1em; line-height: 1.25; }
   body.is-stale #stale { display: block; }
   body.is-stale main, body.is-stale .strip { opacity: .45; }
 
-  .strip { display: flex; flex-wrap: wrap; gap: .7em; }
-  .chip { display: inline-flex; align-items: center; gap: .55em; padding: .55em 1em; border-radius: 12px;
+  .strip { display: flex; flex-wrap: wrap; gap: .5em .7em; flex: none; }
+  .chip { display: inline-flex; align-items: center; gap: .55em; padding: .45em .9em; border-radius: 12px;
           background: var(--raised); border: 1px solid var(--line); font-weight: 600; }
   .chip small { color: var(--chalk-soft); font-weight: 500; }
 
-  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 560px), 1fr)); gap: clamp(14px, 1.6vw, 28px); flex: 1; align-content: start; }
-  .card { background: var(--raised); border: 1px solid var(--line); border-radius: 22px; padding: clamp(18px, 1.8vw, 34px);
-          display: flex; flex-direction: column; gap: 1em; position: relative; overflow: hidden;
+  /* The cards share whatever height is left: side by side when there's room for two, stacked otherwise */
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 24em), 1fr)); grid-auto-rows: minmax(0, 1fr);
+         gap: clamp(6px, min(1.3vw, 1.7vh), 28px); flex: 1 1 0; min-height: 0; }
+  .card { background: var(--raised); border: 1px solid var(--line); border-radius: 22px; padding: 1.2em 1.3em;
+          display: flex; flex-direction: column; gap: .6em; position: relative; overflow: hidden; min-height: 0;
+          container-type: inline-size;
           clip-path: polygon(0 0, calc(100% - 28px) 0, 100% 28px, 100% 100%, 0 100%); }
   .card.urgent { border-color: var(--down); }
   .top { display: flex; align-items: center; gap: .8em; }
-  .card h2 { font-family: var(--display); font-weight: 600; font-size: clamp(20px, 1.7vw, 36px); margin: 0; }
+  .card h2 { font-family: var(--display); font-weight: 600; font-size: 1.6em; margin: 0; }
   .state { margin-left: auto; color: var(--chalk-soft); font-weight: 700; }
-  .badge { font-size: .8em; padding: .2em .7em; border-radius: 999px; border: 1px solid var(--line); color: var(--chalk-soft); }
+  .badge { font-size: max(10px, .8em); padding: .2em .7em; border-radius: 999px; border: 1px solid var(--line); color: var(--chalk-soft); }
   .badge.stale { background: var(--down); color: #1B1719; border-color: var(--down); font-weight: 800; }
-  .summary { font-size: 1.15em; margin: 0; min-height: 1.4em; }
-  .progress { display: none; gap: .5em; flex-direction: column; }
+  /* At most 2 lines; the full text is in the Discord message */
+  .summary { font-size: 1.1em; margin: 0; min-height: 1.3em; line-height: 1.3; overflow: hidden;
+             display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; flex: none; }
+  .progress { display: none; gap: .4em; flex-direction: column; flex: none; }
   .running .progress { display: flex; }
-  .bar { height: 10px; border-radius: 99px; background: var(--line); overflow: hidden; }
+  .bar { height: .5em; border-radius: 99px; background: var(--line); overflow: hidden; }
   .bar i { display: block; height: 100%; background: var(--run); border-radius: 99px; transition: width .6s; }
-  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: .8em; }
-  .numbers div { background: rgb(0 0 0 / .18); border-radius: 14px; padding: .7em .8em; }
-  .numbers b { display: block; font-family: var(--display); font-weight: 600; font-size: clamp(22px, 2vw, 44px); line-height: 1.15; }
-  .numbers span { color: var(--chalk-soft); font-size: .85em; }
-  .spark { display: flex; align-items: end; gap: 1em; }
-  .spark svg { flex: 1; height: clamp(46px, 4.5vw, 90px); }
+  .numbers { display: grid; grid-template-columns: repeat(4, 1fr); gap: .6em; flex: none; }
+  @container (max-width: 26em) { .numbers { grid-template-columns: repeat(2, 1fr); } }
+  .numbers div { background: rgb(0 0 0 / .18); border-radius: 14px; padding: .55em .7em; min-width: 0; }
+  .numbers b { display: block; font-family: var(--display); font-weight: 600; font-size: 1.8em; line-height: 1.15; }
+  .numbers span { color: var(--chalk-soft); font-size: max(10px, .85em); }
+  /* The chart takes the card's spare height (short on a Pi, tall on a TV) */
+  .spark { display: flex; align-items: end; gap: 1em; flex: 1 1 0; min-height: 1.6em; }
+  .spark svg { flex: 1; height: 100%; min-height: 1.4em; }
   .spark small { color: var(--chalk-soft); max-width: 11em; }
-  .times { display: flex; justify-content: space-between; color: var(--chalk-soft); gap: 1em; flex-wrap: wrap; }
+  .times { display: flex; justify-content: space-between; color: var(--chalk-soft); gap: 0 1em; flex-wrap: wrap; flex: none; }
 
-  footer { flex: none; background: rgb(0 0 0 / .25); border: 1px solid var(--line); border-radius: 16px; padding: .7em 1em; overflow: hidden; }
+  footer { flex: none; background: rgb(0 0 0 / .25); border: 1px solid var(--line); border-radius: 16px; padding: .5em 1em; overflow: hidden; max-height: 3.4em; }
   .ticker { display: flex; gap: 3em; white-space: nowrap; width: max-content; animation: scroll 60s linear infinite;
-            font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--chalk-soft); font-size: .9em; }
+            font-family: ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--chalk-soft); font-size: max(10px, .9em); }
   .ticker span::before { content: "›  "; color: var(--volt); }
   @keyframes scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
   @media (prefers-reduced-motion: reduce) {
     .ticker { animation: none; flex-wrap: wrap; white-space: normal; width: auto; gap: .2em 2em; }
     .running .light { animation: none; }
   }
-  @media (max-width: 640px) { .numbers { grid-template-columns: repeat(2, 1fr); } .clock { margin-left: 0; text-align: left; } }
+  @media (max-width: 640px) { .clock { margin-left: 0; text-align: left; } }
 </style>
 </head>
 <body>

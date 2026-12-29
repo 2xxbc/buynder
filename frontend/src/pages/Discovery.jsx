@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { momentDate } from '../components/moment'
 import { Link } from 'react-router-dom'
 import { TRENDING } from '../names'
 import { apiFetch } from '../config'
@@ -86,7 +87,7 @@ function Discovery() {
         else { setData(d); setError('') }
         setLoading(false)
       })
-      .catch(() => { setError('Could not load market data.'); setLoading(false) })
+      .catch(() => { setError('Could not load market data. Check your connection, then reload the page in a minute.'); setLoading(false) })
   }, [setSlug, window])
 
   const label = window === '7d' ? '7-day' : '30-day'
@@ -98,7 +99,7 @@ function Discovery() {
         <p className="mt-3 text-chalk-soft">
           Biggest {label} changes
           {data?.cards_tracked ? ` across ${data.cards_tracked.toLocaleString()} cards` : ''}.
-          {data?.last_synced && ` Updated ${new Date(data.last_synced).toLocaleDateString()}.`}
+          {data?.last_synced && ` Updated ${momentDate(data.last_synced)}.`}
         </p>
       </div>
 
@@ -155,11 +156,11 @@ function Discovery() {
         <p className="text-down-bright text-center py-24" role="alert">{error}</p>
       ) : data ? (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <Section title="Top gainers" subtitle={`Biggest ${label} increases`} cards={data.gainers} metric="pct" window={window} />
-          <Section title="Top losers" subtitle={`Biggest ${label} drops`} cards={data.losers} metric="pct" window={window} />
+          <Section title="Top gainers" subtitle={`Biggest ${label} increases · price: TCGplayer Market`} cards={data.gainers ?? []} metric="pct" window={window} />
+          <Section title="Top losers" subtitle={`Biggest ${label} drops · price: TCGplayer Market`} cards={data.losers ?? []} metric="pct" window={window} />
           <Section title={data.volume_window_days ? `Most sold (${data.volume_window_days >= 30 ? '30 days' : `last ${data.volume_window_days} days`})` : 'Most sold (all time)'}
             subtitle={data.volume_window_days ? 'Near-mint TCGplayer sales, via PokeTrace' : 'Lifetime near-mint TCGplayer sales, via PokeTrace'}
-            cards={data.volume} metric="volume" window={window} />
+            cards={data.volume ?? []} metric="volume" window={window} />
         </div>
       ) : null}
 
